@@ -1,0 +1,12 @@
+.venv
+.env
+data
+generated_reports
+frontend/node_modules
+frontend/dist
+tests
+screenshots
+**/__pycache__
+.pytest_cache
+# Local/Docker dependency list includes ChromaDB; Vercel uses api/requirements.txt.
+/requirements.txt

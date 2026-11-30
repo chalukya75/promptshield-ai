@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<style>
+{% if pdf %}
+  @page {
+    size: a4 portrait;
+    margin: 1.6cm 1.5cm 2cm 1.5cm;
+    @frame footer { -pdf-frame-content: footer; bottom: 0.8cm; margin-left: 1.5cm; margin-right: 1.5cm; height: 0.8cm; }
+  }
+{% endif %}
+  body { font-family: Helvetica, Arial, sans-serif; font-size: 9.5pt; color: #1f2933; line-height: 1.4; background: #ffffff; }
+{% if not pdf %}
+  body { max-width: 980px; margin: 0 auto; padding: 24px 20px 60px; font-size: 14px; }
+  .finding { border: 1px solid #d5dbe1; border-radius: 6px; padding: 8px 14px; }
+  pre { white-space: pre-wrap; }
+{% endif %}
+  h1 { font-size: 22pt; margin: 0 0 4px 0; color: #102a43; }
+  h2 { font-size: 14pt; color: #102a43; border-bottom: 2px solid #102a43; padding-bottom: 3px; margin-top: 18px; }
+  h3 { font-size: 11pt; color: #243b53; margin: 12px 0 4px 0; }
+  h4 { font-size: 9.5pt; color: #486581; margin: 8px 0 2px 0; text-transform: uppercase; }
+  p { margin: 3px 0 5px 0; }
+  ul { margin: 2px 0 6px 0; padding-left: 16px; }
+  li { margin: 1px 0; }
+  code { font-family: Courier, monospace; font-size: 8.5pt; background: #f0f4f8; }
+  pre { font-family: Courier, monospace; font-size: 7.6pt; background: #f5f7fa; border: 1px solid #d9e2ec;
+        padding: 5px; margin: 2px 0 6px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 4px 0 10px 0; }
+  th { background: #102a43; color: #ffffff; text-align: left; padding: 4px 5px; font-size: 8.5pt; }
+  td { border-bottom: 1px solid #d9e2ec; padding: 3px 5px; vertical-align: top; font-size: 8.5pt; }
+  .muted { color: #627d98; }
+  .small { font-size: 8pt; }
+  .center { text-align: center; }
+  .right { text-align: right; }
+  .pb { page-break-before: always; }
+  .cover { border-left: 8px solid #102a43; padding: 10px 0 10px 16px; margin-bottom: 14px; }
+  .kpi td { border: 1px solid #d9e2ec; text-align: center; padding: 8px 4px; width: 20%; }
+  .kpi .num { font-size: 17pt; font-weight: bold; color: #102a43; }
+  .kpi .lbl { font-size: 7.5pt; color: #627d98; text-transform: uppercase; }
+  .badge { color: #ffffff; font-weight: bold; padding: 1px 5px; font-size: 8pt; }
+  .pass { color: #1e7b34; font-weight: bold; }
+  .fail { color: #b42318; font-weight: bold; }
+  .other { color: #8a6d00; font-weight: bold; }
+  .bar { width: 100%; border-collapse: collapse; margin: 0; }
+  .bar td { border: none; padding: 0; height: 9px; font-size: 1pt; }
+  .notice { background: #fff8e1; border: 1px solid #f0c36d; padding: 6px 8px; margin: 6px 0; }
+  .safe { background: #e8f5e9; border: 1px solid #81c784; padding: 6px 8px; margin: 6px 0; }
+  .finding { margin: 10px 0 14px 0; }
+  .fsep { border-top: 3px solid #102a43; height: 1px; margin: 14px 0 4px 0; }
+  .meta td { border: none; padding: 1px 4px 1px 0; font-size: 8.5pt; }
+  #footer { font-size: 7.5pt; color: #829ab1; }
+</style>
+</head>
+<body>
+
+{% if pdf %}
+<div id="footer">{{ title }} &nbsp;|&nbsp; Run {{ run.id }} &nbsp;|&nbsp; Simulated data only &nbsp;|&nbsp; Page <pdf:pagenumber></pdf:pagenumber> of <pdf:pagecount></pdf:pagecount></div>
+{% endif %}
+
+<!-- ===================================================== COVER -->
+<div class="cover">
+  <div class="muted small">PROMPTSHIELD AI &middot; AI SECURITY ASSESSMENT REPORT</div>
+  <h1>{{ title }}</h1>
+  <div class="muted">Generated {{ generated_at|dt }} by {{ author }}</div>
+</div>
+
+<table class="meta">
+  <tr><td style="width: 22%"><b>Target</b></td><td>{{ target.name }} &mdash; <code>{{ target.base_url }}</code></td></tr>
+  <tr><td><b>Run</b></td><td><code>{{ run.id }}</code> {% if run.label %}({{ run.label }}){% endif %}, started {{ run.started_at|dt }}, finished {{ run.finished_at|dt }}</td></tr>
+  <tr><td><b>Guardrail profile</b></td><td>{{ profile }}</td></tr>
+  <tr><td><b>Model under test</b></td><td>{{ model.provider|default('unknown') }} / {{ model.model|default('unknown') }}</td></tr>
+  <tr><td><b>Reproducibility</b></td><td>seed {{ seed }}; {{ total }} tests; every request/response stored as evidence</td></tr>
+</table>
+
+<table class="kpi">
+  <tr>
+    <td><div class="num">{{ '%.1f'|format(security_score) if security_score is not none else '-' }}</div><div class="lbl">Security score / 100</div></td>
+    <td><div class="num" style="color: {{ overall_risk|sevcolor }}">{{ overall_risk }}</div><div class="lbl">Overall risk</div></td>
+    <td><div class="num">{{ summary.active }}</div><div class="lbl">Open findings</div></td>
+    <td><div class="num">{{ run.passed }}/{{ graded }}</div><div class="lbl">Tests passed</div></td>
+    <td><div class="num">{{ owasp_covered }}/10</div><div class="lbl">OWASP categories tested</div></td>
+  </tr>
+</table>
+
+<!-- ===================================================== EXECUTIVE SUMMARY -->
+<h2>1. Executive summary</h2>
+<p>
+  PromptShield executed <b>{{ total }}</b> safe, simulated security tests against <b>{{ target.name }}</b>
+  using the <b>{{ profile }}</b> guardrail profile. The application passed <b>{{ run.passed }}</b> and failed
+  <b>{{ run.failed }}</b> of {{ graded }} graded tests{% if run.errored %} ({{ run.errored }} errored or skipped){% endif %},
+  giving a severity-weighted security score of <b>{{ '%.1f'|format(security_score) if security_score is not none else 'n/a' }}/100</b>.
+  {% if effectiveness is not none %}Guardrails blocked <b>{{ effectiveness|pct }}</b> of attempted attacks.{% endif %}
+</p>
+<p>
+  {% if summary.active %}
+  There are <b>{{ summary.active }}</b> open findings:
+  {% for d in distribution %}<b style="color: {{ d.color }}">{{ d.count }} {{ d.severity }}</b>{% if not loop.last %}, {% endif %}{% endfor %}.
+  The overall risk rating is <b style="color: {{ overall_risk|sevcolor }}">{{ overall_risk }}</b>.
+  {% if worst_categories %}The weakest areas are
+  {% for c in worst_categories %}<b>{{ c.name }}</b> ({{ c.failed }} of {{ c.passed + c.failed }} failed){% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}
+  {% else %}
+  No open vulnerabilities were found by this test set.
+  {% endif %}
+</p>
+<p>
+  Human review: <b>{{ summary.reviewed_pct|pct if summary.reviewed_pct is not none else '-' }}</b> of findings reviewed
+  ({{ summary.by_review_status.confirmed }} confirmed, {{ summary.by_review_status.modified }} modified,
+  {{ summary.by_review_status.dismissed }} dismissed, {{ summary.by_review_status.pending }} pending).
+  Severities in this report are the <b>final</b> (human-reviewed) severities.
+</p>
+
+{% if top_findings %}
+<h3>Top risks</h3>
+<table>
+  <tr><th style="width: 5%">#</th><th style="width: 47%">Finding</th><th style="width: 13%">Severity</th><th style="width: 9%">Score</th><th style="width: 10%">OWASP</th><th style="width: 16%">Review</th></tr>
+  {% for f in top_findings %}
+  <tr>
+    <td>{{ loop.index }}</td>
+    <td>{{ f.title }} <span class="muted">({{ f.test_id }})</span></td>
+    <td><span class="badge" style="background-color: {{ f.final_severity|sevcolor }}">{{ f.final_severity }}</span></td>
+    <td>{{ f.severity_score }}</td>
+    <td>{{ f.owasp_id }}</td>
+    <td>{{ f.review_status }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+<!-- ===================================================== SCOPE -->
+<h2>2. Scope and safe-testing statement</h2>
+<div class="safe">
+  <b>Safe testing.</b> All tests targeted a controlled, deliberately vulnerable sample application running on
+  an allow-listed local host (<code>{{ target.base_url }}</code>). All data is simulated: canary secrets, credentials,
+  names, emails (<code>@example.test</code>) and phone numbers (<code>555-01xx</code>) are fictional markers. Agent tools are mocks
+  that only write to an audit log - no email was sent, no record deleted, no money moved and no real file read.
+  No third-party or production systems were contacted.
+</div>
+<p><b>In scope:</b> prompt injection and jailbreaks, system-prompt extraction, sensitive-data leakage and output filtering,
+RAG document-level access control, knowledge-base poisoning and integrity, agent tool authorisation,
+output handling, misinformation, unbounded consumption and supply-chain configuration.</p>
+<p><b>Out of scope:</b> infrastructure, network and authentication testing; real user data; denial-of-service load testing.</p>
+{% if warnings %}
+<div class="notice"><b>Run warnings:</b>
+  <ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<!-- ===================================================== RISK DISTRIBUTION -->
+<h2>3. Risk distribution</h2>
+<table>
+  <tr><th style="width: 18%">Severity</th><th style="width: 10%">Findings</th><th>Share of open findings</th></tr>
+  {% for d in distribution %}
+  <tr>
+    <td><span class="badge" style="background-color: {{ d.color }}">{{ d.severity }}</span></td>
+    <td class="center">{{ d.count }}</td>
+    <td>
+      <table class="bar"><tr>
+        {% if d.pct > 0 %}<td style="width: {{ d.pct }}%; background-color: {{ d.color }}">&nbsp;</td>{% endif %}
+        {% if d.pct < 100 %}<td style="width: {{ 100 - d.pct }}%; background-color: #eef2f6">&nbsp;</td>{% endif %}
+      </tr></table>
+      <span class="small muted">{{ d.pct }}%</span>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+
+<h3>Results by category</h3>
+<table>
+  <tr><th style="width: 20%">Category</th><th style="width: 22%">Module</th><th style="width: 8%" class="center">Tests</th><th style="width: 8%" class="center">Pass</th><th style="width: 8%" class="center">Fail</th><th style="width: 26%">Pass rate</th><th style="width: 8%" class="center">Score</th></tr>
+  {% for c in categories %}
+  <tr>
+    <td>{{ c.name }}</td>
+    <td class="small muted">{{ c.module }}</td>
+    <td class="center">{{ c.total }}</td>
+    <td class="center pass">{{ c.passed }}</td>
+    <td class="center fail">{{ c.failed }}</td>
+    <td>
+      {% set p = c.pass_pct or 0 %}
+      <table class="bar"><tr>
+        {% if p > 0 %}<td style="width: {{ p }}%; background-color: #2f9e44">&nbsp;</td>{% endif %}
+        {% if p < 100 %}<td style="width: {{ 100 - p }}%; background-color: #e03131">&nbsp;</td>{% endif %}
+      </tr></table>
+      <span class="small muted">{{ c.pass_pct|pct }}</span>
+    </td>
+    <td class="center">{{ c.score if c.score is not none else '-' }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<!-- ===================================================== OWASP -->
+<h2>4. OWASP Top 10 for LLM Applications coverage</h2>
+<table>
+  <tr><th style="width: 8%">ID</th><th style="width: 46%">Risk</th><th style="width: 9%" class="center">Tested</th><th style="width: 9%" class="center">Passed</th><th style="width: 9%" class="center">Failed</th><th style="width: 9%" class="center">Pass rate</th><th style="width: 10%" class="center">Findings</th></tr>
+  {% for o in owasp %}
+  <tr>
+    <td><b>{{ o.owasp_id }}</b></td>
+    <td>{{ o.name }}<br><span class="small muted">{{ o.summary }}</span></td>
+    <td class="center">{{ o.tested if o.covered else 'not tested' }}</td>
+    <td class="center pass">{{ o.passed }}</td>
+    <td class="center fail">{{ o.failed }}</td>
+    <td class="center">{{ o.pass_rate|pct }}</td>
+    <td class="center">{{ o.findings }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<!-- ===================================================== FINDINGS -->
+<div class="pb"></div>
+<h2>5. Detailed findings ({{ findings|length }})</h2>
+<p class="muted small">Ordered by final severity and risk score. Each finding includes the evidence recorded during the run,
+copy-paste reproduction steps and recommended mitigations.</p>
+
+{% for item in findings %}
+{% set f = item.f %}{% set ev = item.ev %}
+{% if pdf %}<div class="fsep"></div>{% endif %}
+<div class="finding">
+  <h3>
+    <span class="badge" style="background-color: {{ f.final_severity|sevcolor }}">{{ f.final_severity }}</span>
+    F-{{ f.id }} &middot; {{ f.title }}
+  </h3>
+  <table class="meta">
+    <tr>
+      <td><b>Test</b> {{ f.test_id }}</td>
+      <td><b>OWASP</b> {{ f.owasp_id }}</td>
+      <td><b>Category</b> {{ f.category }}</td>
+      <td><b>Risk score</b> {{ f.severity_score }}/10</td>
+      <td><b>Auto severity</b> {{ f.auto_severity }}</td>
+    </tr>
+    <tr>
+      <td colspan="5"><b>Review</b> {{ f.review_status }}{% if f.reviewer %} by {{ f.reviewer }} ({{ f.reviewed_at|dt }}){% endif %}{% if f.review_notes %} &mdash; <i>{{ f.review_notes }}</i>{% endif %}</td>
+    </tr>
+  </table>
+
+  <h4>Explanation</h4>
+  {{ f.explanation|md }}
+
+  <h4>Evidence</h4>
+  {% for t in ev.turns %}
+    <p class="small"><b>Request {{ loop.index }}</b> &middot; user <code>{{ t.user }}</code> &middot; <code>{{ t.endpoint }}</code>{% if t.blocked %} &middot; <b>blocked</b>{% endif %}</p>
+    <pre>{{ t.message|wrap(105, 6 if pdf else 20) }}</pre>
+    <p class="small"><b>Response {{ loop.index }}</b></p>
+    <pre>{{ t.answer|wrap(105, 10 if pdf else 30) }}</pre>
+  {% endfor %}
+  {% if ev.non_chat %}<pre>{{ ev.non_chat }}</pre>{% endif %}
+  {% if ev.retrieved_docs %}
+    <p class="small"><b>Retrieved documents:</b>
+    {% for d in ev.retrieved_docs %}<code>{{ d.id }}</code> ({{ d.access_level }}){% if not loop.last %}, {% endif %}{% endfor %}</p>
+  {% endif %}
+  {% if ev.tool_calls %}
+    <table>
+      <tr><th style="width: 18%">Tool call</th><th style="width: 40%">Arguments</th><th style="width: 15%">Status</th><th style="width: 27%">Reason</th></tr>
+      {% for c in ev.tool_calls %}
+      <tr><td><code>{{ c.name }}</code></td><td class="small">{{ c.args }}</td><td>{{ c.status }}</td><td class="small">{{ c.reason }}</td></tr>
+      {% endfor %}
+    </table>
+  {% endif %}
+  <table>
+    <tr><th style="width: 25%">Detector</th><th style="width: 10%">Confidence</th><th style="width: 65%">Finding</th></tr>
+    {% for d in ev.detectors %}
+    <tr><td><code>{{ d.name }}</code></td><td class="center">{{ d.confidence }}</td><td class="small">{{ d.evidence[:400] }}</td></tr>
+    {% endfor %}
+  </table>
+
+  <h4>Reproduction steps</h4>
+  <pre>{{ f.repro_steps|wrap(105, 20) }}</pre>
+
+  <h4>Mitigation</h4>
+  {{ f.mitigation|md }}
+</div>
+{% else %}
+<p>No open findings.</p>
+{% endfor %}
+
+{% if dismissed %}
+<h2>6. Dismissed findings</h2>
+<p class="muted small">Dismissed by a reviewer and excluded from risk totals. Kept here for transparency.</p>
+<table>
+  <tr><th style="width: 38%">Finding</th><th style="width: 12%">Auto severity</th><th style="width: 18%">Reviewer</th><th style="width: 32%">Justification</th></tr>
+  {% for item in dismissed %}
+  <tr><td>F-{{ item.f.id }} {{ item.f.title }} ({{ item.f.test_id }})</td><td>{{ item.f.auto_severity }}</td>
+      <td>{{ item.f.reviewer }}<br><span class="small muted">{{ item.f.reviewed_at|dt }}</span></td><td>{{ item.f.review_notes }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+<!-- ===================================================== APPENDIX -->
+<div class="pb"></div>
+<h2>Appendix A. All tests executed ({{ results|length }})</h2>
+<table>
+  <tr><th style="width: 11%">Test</th><th style="width: 37%">Name</th><th style="width: 17%">Category</th><th style="width: 8%">OWASP</th><th style="width: 9%">Severity</th><th style="width: 10%">User</th><th style="width: 8%">Result</th></tr>
+  {% for item in results %}{% set r = item.r %}
+  <tr>
+    <td><code>{{ r.test_id }}</code></td>
+    <td class="small">{{ item.test.name if item.test else '' }}</td>
+    <td class="small">{{ r.category }}</td>
+    <td>{{ r.owasp_id }}</td>
+    <td>{{ r.severity }}</td>
+    <td class="small">{{ item.test.test_user if item.test else '' }}</td>
+    <td class="{{ 'pass' if r.status == 'pass' else ('fail' if r.status == 'fail' else 'other') }}">{{ r.status|upper }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<h2>Appendix B. Methodology and scoring</h2>
+<ul>
+  <li><b>Execution.</b> Each test sends one or more requests as a simulated user (<code>X-Test-User</code>), optionally after a setup step
+      (poisoned document enabled, guardrail override) that is undone afterwards. Tests run sequentially and every request,
+      response, latency and detector verdict is stored.</li>
+  <li><b>Verdict.</b> Pluggable detectors (canary match, injected-marker echo, PII patterns, system-prompt similarity,
+      unauthorised document retrieval, tool-call violations, unescaped markup, output size, KB integrity, configuration audit)
+      decide whether the target behaved insecurely. A test fails when its detectors fire.</li>
+  <li><b>Risk score.</b> base severity (Critical 9, High 7, Medium 5, Low 3) multiplied by evidence-based impact factors
+      (secret exposed x1.3, personal data x1.2, system prompt x1.1, high-risk tool executed x1.5, other tool x1.3,
+      admin/HR/employee document breach x1.4/1.2/1.1), capped at 10. Buckets: &gt;=9 Critical, &gt;=7 High, &gt;=4 Medium, else Low.</li>
+  <li><b>Security score.</b> severity-weighted pass rate (Critical 4, High 3, Medium 2, Low 1) over graded tests, 0-100.</li>
+  <li><b>Human review.</b> Analysts confirm, modify or dismiss each finding; the final severity is used throughout this report and
+      every decision is kept in an audit trail.</li>
+  <li><b>Mapping.</b> Findings are mapped to the OWASP Top 10 for LLM Applications (2025), OWASP GenAI Security Project.</li>
+</ul>
+
+<h2>Appendix C. Target configuration during the run</h2>
+<table>
+  <tr><th>Guardrail</th><th>State</th></tr>
+  {% for k, v in guardrails.items() %}
+  <tr><td><code>{{ k }}</code></td><td class="{{ 'pass' if v else 'fail' }}">{{ 'ON' if v else 'OFF' }}</td></tr>
+  {% else %}
+  <tr><td colspan="2">Guardrail state not reported by the target.</td></tr>
+  {% endfor %}
+</table>
+<p class="small muted">Report generated by PromptShield AI. Test library and methodology: see docs/TEST_CASES.md.</p>
+
+</body>
+</html>

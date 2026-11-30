@@ -1,0 +1,59 @@
+# PromptShield AI - full stack (target app + platform API + dashboard).
+#
+#   docker compose up --build
+#   open http://localhost:5173
+#
+# Host ports are bound to 127.0.0.1 only. The backend may only test hosts in
+# TARGET_ALLOWLIST - here just the "sample_app" service on the private network.
+# All data is simulated; the default LLM provider is the offline mock.
+
+services:
+  sample_app:
+    build:
+      context: .
+      dockerfile: sample_app/Dockerfile
+    environment:
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      RETRIEVER: ${RETRIEVER:-chroma}
+      SAMPLE_APP_DB: /app/data/sample_app.db
+    volumes:
+      - sample_data:/app/data
+    ports:
+      - "127.0.0.1:8001:8001"
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: sqlite:////app/data/promptshield.db
+      DEFAULT_TARGET_URL: http://sample_app:8001
+      TARGET_ALLOWLIST: sample_app
+      REPORTS_DIR: /app/generated_reports
+      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+    volumes:
+      - platform_data:/app/data
+      - reports:/app/generated_reports
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      sample_app:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  sample_data:
+  platform_data:
+  reports:

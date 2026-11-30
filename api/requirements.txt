@@ -1,0 +1,10 @@
+# Vercel function dependencies (no ChromaDB / pytest: keyword retriever, size limit).
+fastapi==0.115.6
+pydantic==2.10.4
+pydantic-settings==2.7.1
+python-multipart==0.0.20
+httpx==0.28.1
+SQLAlchemy==2.0.36
+PyYAML==6.0.2
+Jinja2==3.1.5
+xhtml2pdf==0.2.16

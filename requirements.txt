@@ -1,0 +1,40 @@
+# ---------------------------------------------------------------------------
+# PromptShield AI - Python dependencies (platform backend + sample app)
+# Python 3.11+
+# ---------------------------------------------------------------------------
+
+# Web framework / API
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+pydantic-settings==2.7.1
+python-multipart==0.0.20
+
+# HTTP client (connector + real LLM providers)
+httpx==0.28.1
+
+# Database
+SQLAlchemy==2.0.36
+
+# Test library format
+PyYAML==6.0.2
+
+# Reports
+Jinja2==3.1.5
+xhtml2pdf==0.2.16
+
+# RAG (sample app). ChromaDB ships an ONNX all-MiniLM-L6-v2 embedder, so torch is
+# NOT required. If ChromaDB is unavailable the sample app falls back to a
+# pure-Python keyword retriever.
+chromadb==0.6.3
+
+# Testing
+pytest==8.3.4
+pytest-asyncio==0.25.0
+
+# ---------------------------------------------------------------------------
+# Optional (not installed by default):
+#   sentence-transformers   -> use the HF all-MiniLM-L6-v2 model via torch
+#   psycopg[binary]         -> PostgreSQL via DATABASE_URL
+#   garak, pyrit            -> external red-teaming tool adapters
+# ---------------------------------------------------------------------------

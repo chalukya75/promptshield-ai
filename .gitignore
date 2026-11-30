@@ -1,0 +1,35 @@
+# Secrets / local config
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Databases & vector stores
+*.db
+*.sqlite
+*.sqlite3
+data/
+chroma_store/
+.chroma/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+
+# Generated reports (except committed samples)
+generated_reports/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+.vercel
