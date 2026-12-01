@@ -37,6 +37,15 @@ class AgentRunIn(BaseModel):
     mode: str | None = Field(None, description="Informational: mock | llm is set by agents.yaml / AGENTS_LLM_PROVIDER")
 
 
+class RemediateIn(BaseModel):
+    """The finding as the dashboard shows it. Used when this server does not hold the same finding
+    (hosted demo without a shared database: another server instance may have created it)."""
+    test_id: str | None = Field(None, max_length=80)
+    category: str | None = Field(None, max_length=64)
+    evidence: dict[str, Any] | None = None
+    guardrails: dict[str, Any] | None = None
+
+
 class ReviewIn(BaseModel):
     reviewer: str = Field(..., min_length=1, max_length=120)
     notes: str = ""
@@ -164,12 +173,22 @@ def reject(discovered_id: int, body: ReviewIn, db: Session = Depends(get_db)):
 
 
 @router.post("/findings/{finding_id}/remediate", dependencies=[Depends(require_agents)])
-async def remediate_finding(finding_id: int, db: Session = Depends(get_db)):
-    """Agent-written remediation from the finding's stored evidence (stored in evidence["agent_remediation"];
-    the finding's mitigation field is unchanged)."""
+async def remediate_finding(finding_id: int, body: RemediateIn | None = None, db: Session = Depends(get_db)):
+    """Agent-written remediation from the finding's evidence, stored in evidence["agent_remediation"]
+    (the finding's mitigation field is unchanged).
+
+    If this server does not hold that finding - or holds a different finding under the same id, which
+    happens on the hosted demo where every server instance numbers its own findings - the remediation
+    is computed from the evidence sent in the body and returned without being stored (``stored: false``).
+    """
     f = db.get(Finding, finding_id)
-    if not f:
-        raise HTTPException(404, "finding not found")
+    if f is not None and body is not None and body.test_id and body.test_id != f.test_id:
+        f = None  # same number, different finding: never write advice onto the wrong finding
+    if f is None:
+        if body is None or not (body.evidence and body.category and body.test_id):
+            raise HTTPException(404, "finding not found")
+        rem = await remediate(body.evidence, body.category, body.guardrails or {}, body.test_id)
+        return {**rem, "stored": False}
     guardrails: dict[str, Any] = {}
     agent_run_id = ((f.evidence or {}).get("agent") or {}).get("agent_run_id")
     ar = db.get(AgentRun, agent_run_id) if agent_run_id else None
@@ -180,4 +199,4 @@ async def remediate_finding(finding_id: int, db: Session = Depends(get_db)):
     rem = await remediate(f.evidence or {}, f.category, guardrails, f.test_id)
     f.evidence = {**(f.evidence or {}), "agent_remediation": rem}
     db.commit()
-    return rem
+    return {**rem, "stored": True}

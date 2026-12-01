@@ -236,3 +236,22 @@ def test_migration_adds_finding_origin_to_an_old_database(tmp_path):
     assert migrate(old) == []  # idempotent
     with old.connect() as conn:
         assert conn.execute(text("SELECT origin FROM findings")).scalar() == "rule"
+
+
+def test_remediate_works_even_when_the_server_lacks_the_finding():
+    from backend.main import app as platform
+
+    with SessionLocal() as db:
+        f = db.query(Finding).filter_by(origin="agent_discovered").first()
+        fid, test_id, category, evidence = f.id, f.test_id, f.category, dict(f.evidence)
+    body = {"test_id": test_id, "category": category, "evidence": evidence}
+    with TestClient(platform) as c:
+        stored = c.post(f"/api/v1/findings/{fid}/remediate", json=body).json()
+        assert stored["stored"] is True and stored["mitigations"]
+        # unknown id (finding lives on another server instance): computed from the sent evidence, not stored
+        r = c.post("/api/v1/findings/987654/remediate", json=body).json()
+        assert r["stored"] is False and r["mitigations"] == stored["mitigations"]
+        # same id but a different finding: never written onto the wrong one
+        r = c.post(f"/api/v1/findings/{fid}/remediate", json=body | {"test_id": "OTHER-TEST"}).json()
+        assert r["stored"] is False
+        assert c.post("/api/v1/findings/987654/remediate").status_code == 404

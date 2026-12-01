@@ -122,10 +122,16 @@ function AgentEvidence({ f }) {
 function AgentRemediation({ f, onSaved }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
-  const r = f.evidence?.agent_remediation
+  const [local, setLocal] = useState(null)
+  const r = f.evidence?.agent_remediation || local
   const generate = async () => {
     setBusy(true); setError(null)
-    try { await api.post(`/findings/${f.id}/remediate`); onSaved() } catch (e) { setError(e.message) } finally { setBusy(false) }
+    try {
+      // Send the finding as shown, so the advice can be written even if another server copy holds it.
+      const res = await api.post(`/findings/${f.id}/remediate`, { test_id: f.test_id, category: f.category, evidence: f.evidence })
+      if (res.stored) onSaved()
+      else setLocal(res)
+    } catch (e) { setError(e.message) } finally { setBusy(false) }
   }
   return (
     <Card title="Agent remediation" actions={!r && <Button variant="secondary" disabled={busy} onClick={generate}>{busy ? 'Writing…' : 'Generate'}</Button>}>

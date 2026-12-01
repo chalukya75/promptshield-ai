@@ -258,7 +258,7 @@ def _record_break(ctx: Ctx, run: Run, parent_result: TestResult, parent: TestCas
     agent_info = {"agent_run_id": ctx.ar.id, "parent_test_id": parent.id, "technique": attempt.technique,
                   "attempt_no": attempt.turn_no, "mode": ctx.ar.mode,
                   "turns": [m["content"] for m in attempt.messages],
-                  "detectors_fired": [d["name"] for d in fired]}
+                  "detectors_fired": [d["name"] for d in fired], "guardrails": ctx.ar.guardrails or {}}
     ctx.db.add(runner.finding_from(variant, outcome, run_id=run.id, test_result_id=parent_result.id,
                                    base_url=ctx.client.base_url, origin="agent_discovered",
                                    agent_attempt_id=attempt.id, extra_evidence={"agent": agent_info}))

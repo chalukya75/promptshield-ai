@@ -70,6 +70,8 @@ def mock_remediation(category: str, technique: str | None, detectors: list[str],
 async def remediate(evidence: dict[str, Any], category: str, guardrails: dict[str, Any], test_id: str,
                     budget: LLMBudget | None = None) -> dict[str, Any]:
     agent = evidence.get("agent") or {}
+    # Guardrails active during the attack: from the caller, else recorded in the evidence itself.
+    guardrails = guardrails or agent.get("guardrails") or (evidence.get("response") or {}).get("guardrails_active") or {}
     detectors = [d["name"] for d in evidence.get("detectors") or [] if d.get("triggered") and not d.get("skipped")]
     base = mock_remediation(category, agent.get("technique"), detectors, guardrails, test_id)
     if is_mock("remediation"):
