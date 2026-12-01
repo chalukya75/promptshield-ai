@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, useApi } from '../api.js'
-import { Button, Card, ErrorBox, Field, Notice, PROFILES, PageHeader, ProgressBar, ReadinessBadge, Select, SeverityBadge, StatusPill, Table, Td, Th, fmtDate, inputCls } from '../components/ui.jsx'
+import { Button, Card, ErrorBox, Field, PROFILES, PageHeader, ProgressBar, ReadinessBadge, Select, SeverityBadge, StatusPill, Table, Td, Th, fmtDate, inputCls } from '../components/ui.jsx'
 
 function LiveRun({ runId, snapshot, onFinished, onClear }) {
   const active = (s) => s === 'queued' || s === 'running'
@@ -26,16 +26,9 @@ function LiveRun({ runId, snapshot, onFinished, onClear }) {
     }
   }, [r, status]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (gone) {
-    return (
-      <Card title="Run not available">
-        <Notice action={<Button variant="secondary" onClick={onClear}>Clear selection</Button>}>
-          Run <span className="font-mono">{runId}</span> was not found (it may have been deleted, or it was lost when the temporary hosted demo reset).
-          Start a new run or pick one below.
-        </Notice>
-      </Card>
-    )
-  }
+  // Unknown run: clear the selection quietly (the page shows its normal empty state).
+  useEffect(() => { if (gone) onClear?.() }, [gone]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (gone) return null
   if (!r) return null
   const done = !active(r.status)
   return (
