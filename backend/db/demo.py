@@ -67,3 +67,45 @@ def seed_demo_runs(plan=DEMO_PLAN, transport: httpx.AsyncBaseTransport | None = 
     if todo:
         asyncio.run(_run_all())
     return todo
+
+
+DEMO_AGENT_RUN_ID = "AG-demo-filter"
+DEMO_AGENT_DET_RUN_ID = "demo-agent-run"
+
+
+def seed_demo_agent_run(transport: httpx.AsyncBaseTransport | None = None) -> bool:
+    """A completed multi-agent run (preset input_filter_only) so the Agent Red Team page has data.
+
+    Fixed ids + the deterministic mock agents give the same result on every instance.
+    Returns True if it was built here. Skipped when AGENTS_ENABLED=false.
+    """
+    from backend.agents.orchestrator import create_agent_run, execute_agent_run
+    from backend.config import get_settings
+    from backend.db.models import AgentRun
+    from backend.framework.runner import is_stale
+
+    if not get_settings().agents_enabled:
+        return False
+    with SessionLocal() as db:
+        target = db.query(Target).filter(Target.name == DEFAULT_TARGET_NAME).first()
+        if target is None:
+            return False
+        existing = db.get(AgentRun, DEMO_AGENT_RUN_ID)
+        if existing is not None:
+            if existing.status == "completed" or (existing.status in ("queued", "running")
+                                                  and not is_stale(Run(created_at=existing.created_at,
+                                                                       started_at=existing.started_at))):
+                return False
+            det = db.get(Run, DEMO_AGENT_DET_RUN_ID)
+            db.delete(existing)  # attempts / discovered tests cascade
+            db.commit()
+            if det is not None:
+                _discard(db, det)
+        try:
+            create_agent_run(db, target_id=target.id, preset="input_filter_only",
+                             agent_run_id=DEMO_AGENT_RUN_ID, fixed_run_id=DEMO_AGENT_DET_RUN_ID)
+        except IntegrityError:  # another instance created it first
+            db.rollback()
+            return False
+    asyncio.run(execute_agent_run(DEMO_AGENT_RUN_ID, transport=transport))
+    return True

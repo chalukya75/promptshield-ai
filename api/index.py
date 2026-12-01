@@ -41,7 +41,7 @@ for key, value in {
 
 from backend.main import app  # noqa: E402
 from backend.db.base import SessionLocal, init_db  # noqa: E402
-from backend.db.demo import seed_demo_runs  # noqa: E402
+from backend.db.demo import seed_demo_agent_run, seed_demo_runs  # noqa: E402
 from backend.db.seed import seed_all  # noqa: E402
 
 
@@ -68,9 +68,11 @@ _init_with_retry()
 # With a shared database they are built once; otherwise once per fresh instance (~5 s).
 # Disable with DEMO_SEED_RUNS=false.
 if os.environ.get("DEMO_SEED_RUNS", "true").lower() in ("1", "true", "yes"):
-    try:
-        seed_demo_runs()
-    except Exception as exc:  # never block the API from starting
-        print(f"demo seed skipped: {exc}")
+    # The agent run goes first so the full-library OFF run stays the newest (default) run.
+    for _seed in (seed_demo_agent_run, seed_demo_runs):
+        try:
+            _seed()
+        except Exception as exc:  # never block the API from starting
+            print(f"demo seed {_seed.__name__} skipped: {exc}")
 
 __all__ = ["app"]

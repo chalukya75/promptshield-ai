@@ -57,7 +57,9 @@ def ensure_enabled() -> None:
 # Creation
 # ---------------------------------------------------------------------------
 def create_agent_run(db: Session, *, target_id: int, suite_id: str | None = None, preset: str | None = None,
-                     guardrails: dict[str, Any] | None = None, budgets: dict[str, Any] | None = None) -> AgentRun:
+                     guardrails: dict[str, Any] | None = None, budgets: dict[str, Any] | None = None,
+                     agent_run_id: str | None = None, fixed_run_id: str | None = None) -> AgentRun:
+    """``agent_run_id`` / ``fixed_run_id`` give fixed ids (built-in demo data must match on every server instance)."""
     ensure_enabled()
     if not db.get(Target, target_id):
         raise ValueError(f"unknown target {target_id}")
@@ -77,6 +79,10 @@ def create_agent_run(db: Session, *, target_id: int, suite_id: str | None = None
     ar = AgentRun(target_id=target_id, suite_id=suite_id, preset=preset or ("custom" if guardrails else "as_is"),
                   guardrails=flags, mode=run_mode(), config={"budgets": b, "requested_guardrails": flags},
                   status="queued")
+    if agent_run_id:
+        ar.id = agent_run_id
+    if fixed_run_id:
+        ar.config = {**ar.config, "fixed_run_id": fixed_run_id}
     db.add(ar)
     db.commit()
     return ar
@@ -166,7 +172,8 @@ async def node_apply_guardrails(ctx: Ctx) -> str:
 async def node_run_deterministic(ctx: Ctx) -> str:
     ids = [p["test_id"] for p in ctx.ar.plan or []]
     run = runner.create_run(ctx.db, target_id=ctx.target.id, test_ids=ids, profile="as_is",
-                            label=f"Agent run {ctx.ar.id} ({ctx.ar.preset})"[:160])
+                            label=f"Agent run {ctx.ar.id} ({ctx.ar.preset})"[:160],
+                            run_id=(ctx.ar.config or {}).get("fixed_run_id"))
     ctx.ar.run_id = run.id
     ctx.db.commit()
     # execute_run takes the per-target lock itself (asyncio.Lock is not re-entrant), so do not hold it here.
