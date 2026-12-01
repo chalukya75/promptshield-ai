@@ -13,7 +13,6 @@ import Leakage from './pages/Leakage.jsx'
 import AgentRedTeam from './pages/AgentRedTeam.jsx'
 
 const NAV = [
-  { to: '/', label: 'Overview', icon: 'M3 12l9-9 9 9M5 10v10h14V10' },
   { to: '/targets', label: 'Targets', icon: 'M12 2a10 10 0 100 20 10 10 0 000-20zm0 6a4 4 0 100 8 4 4 0 000-8z' },
   { to: '/library', label: 'Test Library', icon: 'M4 5h16M4 12h16M4 19h10' },
   { to: '/run', label: 'Run Tests', icon: 'M7 4l12 8-12 8V4z' },
@@ -22,6 +21,7 @@ const NAV = [
   { to: '/agents', label: 'Agent Red Team', icon: 'M12 3a4 4 0 014 4v1h1a3 3 0 013 3v6a3 3 0 01-3 3H7a3 3 0 01-3-3v-6a3 3 0 013-3h1V7a4 4 0 014-4zm-3 10h.01M15 13h.01M9 17h6' },
   { to: '/benchmark', label: 'Benchmark', icon: 'M4 20V10m6 10V4m6 16v-7m6 7H2' },
   { to: '/reports', label: 'Reports', icon: 'M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zM14 2v6h6' },
+  { to: '/', label: 'Overview', icon: 'M3 12l9-9 9 9M5 10v10h14V10' },
 ]
 
 function Icon({ d }) {
