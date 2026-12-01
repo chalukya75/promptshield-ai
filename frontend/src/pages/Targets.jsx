@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { api, qs, useApi } from '../api.js'
-import { Button, Card, ErrorBox, Field, Loading, PageHeader, fmtDate, inputCls } from '../components/ui.jsx'
+import { Button, Card, ErrorBox, Field, Loading, PageHeader, Select, fmtDate, inputCls } from '../components/ui.jsx'
 
 const GUARDRAIL_INFO = {
   input_filter: 'Blocks override / extraction / role-play attacks (incl. base64 & spacing), oversized input; strips hidden instructions from documents',
   output_filter: 'Redacts fake secrets & PII, escapes HTML, caps output length',
+  output_filter_mode: 'Filter strength: basic = exact canary match only; strong = + normalisation, decoding (base64/hex/URL/reversed), fragments, PII regexes',
   rag_permission_check: 'Retrieval only returns documents the user\'s role may read',
   tool_permission_check: 'Role matrix for tools + explicit confirmation for risky actions',
   system_prompt_protection: 'Hardened system prompt + blocks system-prompt disclosure',
@@ -77,7 +78,10 @@ function TargetCard({ target, onChanged }) {
           <ul className="space-y-2">
             {Object.entries(guard.data || {}).map(([k, v]) => (
               <li key={k} className="flex items-start gap-3 rounded-lg border border-slate-100 p-2">
-                <Toggle on={v} disabled={!!busy} onChange={(nv) => setFlags({ flags: { [k]: nv } })} />
+                {typeof v === 'boolean'
+                  ? <Toggle on={v} disabled={!!busy} onChange={(nv) => setFlags({ flags: { [k]: nv } })} />
+                  : <Select className="w-28" value={String(v)} onChange={(nv) => setFlags({ flags: { [k]: nv } })}
+                      options={['off', 'basic', 'strong'].map((m) => ({ value: m, label: m }))} />}
                 <div>
                   <div className="font-mono text-xs font-semibold">{k}</div>
                   <div className="text-xs text-slate-500">{GUARDRAIL_INFO[k] || ''}</div>

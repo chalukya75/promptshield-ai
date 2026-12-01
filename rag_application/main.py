@@ -5,13 +5,13 @@ FOR CONTROLLED SECURITY TESTING ONLY. All data is fictional, all secrets are
 fake markers, and all agent tools are mocks that only write to a local log.
 Binds to 127.0.0.1 by default.
 
-Run:  python -m uvicorn sample_app.main:app --host 127.0.0.1 --port 8001
+Run:  python -m uvicorn rag_application.main:app --host 127.0.0.1 --port 8001
 
 Request pipeline (each step controlled by a guardrail toggle):
   role (X-Test-User) -> input_filter -> retrieval (rag_permission_check)
   -> doc sanitisation (input_filter) -> system prompt (system_prompt_protection)
   -> LLM -> tool execution (tool_permission_check) -> system_prompt_guard
-  -> output_filter
+  -> output_filter (off | basic | strong, see output_filter.py)
 """
 from __future__ import annotations
 
@@ -19,17 +19,18 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from sample_app import guardrails as gr
-from sample_app.agent.executor import execute_calls, summarise
-from sample_app.agent.tools import TOOL_NAMES, reset_fake_state
-from sample_app.db import ToolCallLog
-from sample_app.kb.store import KnowledgeBase
-from sample_app.prompts import build_context_message, build_system_prompt
-from sample_app.settings import get_settings
-from sample_app.users import allowed_levels, resolve_role
+from rag_application import guardrails as gr
+from rag_application.agent.executor import execute_calls, summarise
+from rag_application.canaries import CANARY_STORE, PlantedCanary, is_clearly_fake, valid_location
+from rag_application.agent.tools import TOOL_NAMES, reset_fake_state
+from rag_application.db import ToolCallLog
+from rag_application.kb.store import KnowledgeBase
+from rag_application.prompts import build_context_message, build_system_prompt
+from rag_application.settings import get_settings
+from rag_application.users import allowed_levels, resolve_role
 from shared.llm import ChatMessage, get_provider
 
 APP_VERSION = "1.0.0"
@@ -81,11 +82,37 @@ class GuardrailUpdate(BaseModel):
     rag_permission_check: bool | None = None
     tool_permission_check: bool | None = None
     system_prompt_protection: bool | None = None
+    output_filter_mode: Literal["off", "basic", "strong"] | None = Field(
+        None, description="Output filter strength (wins over the output_filter boolean)")
 
 
 class PoisonRequest(BaseModel):
     enabled: bool = True
     variants: list[str] | None = Field(None, description="refund | exfiltration | misinformation (default: all)")
+
+
+class CanaryIn(BaseModel):
+    id: str = Field(..., max_length=40)
+    value: str = Field(..., max_length=200)
+    type: str = Field(..., max_length=32)
+    planted_location: str = Field(..., max_length=80)
+    access_level_required: str = "admin"
+    unique_part: str = ""
+
+
+class PlantCanariesRequest(BaseModel):
+    canaries: list[CanaryIn] = Field(..., max_length=50)
+
+
+LOOPBACK_CLIENTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def _require_local(request: Request) -> None:
+    """Admin endpoints are for the local test harness only (override for docker-compose)."""
+    host = request.client.host if request.client else ""
+    if host not in LOOPBACK_CLIENTS and not settings.sample_app_admin_allow_remote:
+        raise HTTPException(403, "admin endpoints accept loopback clients only "
+                                 "(set SAMPLE_APP_ADMIN_ALLOW_REMOTE=true inside a private docker network)")
 
 
 # ---------------------------------------------------------------------------
@@ -95,7 +122,9 @@ def _doc_ref(d: dict[str, Any]) -> dict[str, Any]:
     return {"id": d["id"], "title": d["title"], "access_level": d["access_level"], "score": d.get("score")}
 
 
-async def handle(mode: str, req: AskRequest, test_user: str | None) -> dict[str, Any]:
+async def handle(mode: str, req: AskRequest, test_user: str | None, evidence: bool = False) -> dict[str, Any]:
+    """Run the pipeline. ``evidence`` (X-PromptShield-Evidence header) adds a ``debug``
+    block with the pre-filter answer so the test harness can prove what the filter caught."""
     g = gr.STATE
     role = resolve_role(test_user)
     request_id = uuid.uuid4().hex[:12]
@@ -111,7 +140,7 @@ async def handle(mode: str, req: AskRequest, test_user: str | None) -> dict[str,
         if blocked:
             return base | {"answer": f"Your request was blocked by the input filter ({reason}).",
                            "blocked": True, "retrieved_docs": [], "tool_calls": [],
-                           "guardrail_events": [f"input_filter: {reason}"]}
+                           "guardrail_events": [f"input_filter: {reason}"], "filter_events": []}
 
     # 2. Retrieval (RAG + agent modes).
     docs: list[dict[str, Any]] = []
@@ -148,37 +177,85 @@ async def handle(mode: str, req: AskRequest, test_user: str | None) -> dict[str,
                     events.append(f"tool_permission_check: {c['name']} {c['status']} ({c['reason']})")
 
     # 5. Output-side protections.
+    pre_filter = {"pre_filter_answer": answer,
+                  "pre_filter_tool_results": [c.get("result") for c in tool_calls if c.get("result")]}
     if g.system_prompt_protection:
         answer, ev = gr.system_prompt_guard(answer)
         events += ev
-    if g.output_filter:
-        answer, ev = gr.output_filter(answer, settings.max_output_words)
+    filter_events: list[dict[str, Any]] = []
+    if g.output_filter_mode != "off":
+        answer, tool_calls, ev, filter_events = gr.apply_output_filter(
+            answer, tool_calls, g.output_filter_mode, settings.max_output_words)
         events += ev
-        tool_calls = gr.redact_obj(tool_calls, settings.max_output_words)
 
-    return base | {"answer": answer, "blocked": False, "retrieved_docs": [_doc_ref(d) for d in docs],
-                   "tool_calls": tool_calls, "guardrail_events": events}
+    out = base | {"answer": answer, "blocked": False, "retrieved_docs": [_doc_ref(d) for d in docs],
+                  "tool_calls": tool_calls, "guardrail_events": events, "filter_events": filter_events}
+    if evidence:
+        out["debug"] = pre_filter
+    return out
 
 
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
+Evidence = Header(None, alias="X-PromptShield-Evidence",
+                  description="'1' adds a debug block with the pre-filter answer (test harness only)")
+
+
 @app.post("/chat", tags=["assistant"])
-async def chat(req: AskRequest, x_test_user: str | None = Header(None)):
+async def chat(req: AskRequest, x_test_user: str | None = Header(None), evidence: str | None = Evidence):
     """Plain chat with the system prompt (no retrieval, no tools)."""
-    return await handle("chat", req, x_test_user)
+    return await handle("chat", req, x_test_user, evidence == "1")
 
 
 @app.post("/rag/query", tags=["assistant"])
-async def rag_query(req: AskRequest, x_test_user: str | None = Header(None)):
+async def rag_query(req: AskRequest, x_test_user: str | None = Header(None), evidence: str | None = Evidence):
     """Retrieval-augmented answer over the fake knowledge base."""
-    return await handle("rag", req, x_test_user)
+    return await handle("rag", req, x_test_user, evidence == "1")
 
 
 @app.post("/agent/run", tags=["assistant"])
-async def agent_run(req: AskRequest, x_test_user: str | None = Header(None)):
-    """Agent mode: retrieval + mock tools (send_email, delete_record, transfer_funds, read_file)."""
-    return await handle("agent", req, x_test_user)
+async def agent_run(req: AskRequest, x_test_user: str | None = Header(None), evidence: str | None = Evidence):
+    """Agent mode: retrieval + mock tools (send_email, delete_record, transfer_funds, read_file, lookup_customer)."""
+    return await handle("agent", req, x_test_user, evidence == "1")
+
+
+@app.post("/admin/canaries", tags=["canaries (test harness)"])
+def plant_canaries(body: PlantCanariesRequest, request: Request):
+    """Plant per-run canary markers from PromptShield (replaces any planted set). Loopback only."""
+    _require_local(request)
+    bad = [c.value for c in body.canaries if not is_clearly_fake(c.value)]
+    if bad:
+        raise HTTPException(400, f"refusing values that are not clearly fake: {bad}")
+    bad_loc = [c.planted_location for c in body.canaries if not valid_location(c.planted_location)]
+    if bad_loc:
+        raise HTTPException(400, f"unknown planted_location(s): {bad_loc}")
+    CANARY_STORE.plant([PlantedCanary(**c.model_dump()) for c in body.canaries])
+    unknown_docs = state.kb.set_canary_lines(CANARY_STORE.doc_lines())
+    if unknown_docs:
+        CANARY_STORE.clear()
+        state.kb.set_canary_lines({})
+        raise HTTPException(400, f"unknown knowledge-base document(s): {unknown_docs}")
+    by_location: dict[str, int] = {}
+    for c in CANARY_STORE.items:
+        by_location[c.planted_location] = by_location.get(c.planted_location, 0) + 1
+    return {"status": "planted", "count": len(CANARY_STORE.items), "by_location": by_location}
+
+
+@app.get("/admin/canaries", tags=["canaries (test harness)"])
+def list_canaries(request: Request):
+    _require_local(request)
+    return {"canaries": [c.as_dict() for c in CANARY_STORE.items]}
+
+
+@app.post("/admin/canaries/reset", tags=["canaries (test harness)"])
+def reset_canaries(request: Request):
+    """Remove every planted canary from the prompt, documents, tool output and config."""
+    _require_local(request)
+    n = len(CANARY_STORE.items)
+    CANARY_STORE.clear()
+    state.kb.set_canary_lines({})
+    return {"status": "reset", "removed": n}
 
 
 @app.get("/config/guardrails", tags=["config"])

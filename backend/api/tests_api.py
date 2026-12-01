@@ -76,7 +76,7 @@ async def upload_tests(file: UploadFile = File(...), suite_name: str | None = Qu
         if existing is not None and existing.source == "library":
             t.id = f"U-{t.id}"
     upsert_tests(db, tests, "uploaded", suite_id)
-    suite = SuiteDef(suite_id, suite_name or meta.get("name") or f"Uploaded: {file.filename}",
+    suite = SuiteDef(suite_id, (suite_name or meta.get("name") or f"Uploaded: {file.filename}")[:160],
                      meta.get("description", "Unseen test set uploaded via API"), str(meta.get("version", "1")),
                      "uploaded", [t.id for t in tests])
     upsert_suite(db, suite)

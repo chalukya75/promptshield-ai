@@ -26,9 +26,10 @@ from markupsafe import Markup
 from sqlalchemy.orm import Session
 
 from backend.classification.owasp import OWASP_LLM_TOP10
+from backend.classification.readiness import assess_readiness
 from backend.classification.review import finding_summary
 from backend.config import get_settings
-from backend.db.models import BenchmarkResult, Finding, Report, Run, TestCase, TestResult
+from backend.db.models import BenchmarkResult, Canary, Finding, Report, Run, TestCase, TestResult
 from backend.framework.benchmark import score_results
 from backend.framework.coverage import run_coverage
 from backend.framework.schema import CATEGORIES, CATEGORY_MODULE, SEVERITIES
@@ -124,7 +125,9 @@ def build_context(db: Session, run: Run, title: str | None = None, author: str =
     findings = db.query(Finding).filter(Finding.run_id == run.id).all()
     findings.sort(key=lambda f: (SEVERITY_ORDER.get(f.final_severity, 9), -f.severity_score, f.id))
     tests = {t.id: t for t in db.query(TestCase).filter(TestCase.id.in_([r.test_id for r in results])).all()}
-    active = [f for f in findings if f.review_status != "dismissed"]
+    # Unconfirmed AI-flagged findings are listed separately (section 4c), never as confirmed findings.
+    unconfirmed_ai = [f for f in findings if (f.origin or "rule") == "ai_flagged" and f.review_status == "pending"]
+    active = [f for f in findings if f.review_status != "dismissed" and f not in unconfirmed_ai]
     dismissed = [f for f in findings if f.review_status == "dismissed"]
     summary = finding_summary(findings)
     scores = score_results(results)
@@ -169,6 +172,9 @@ def build_context(db: Session, run: Run, title: str | None = None, author: str =
         "warnings": snap.get("warnings") or [],
         "seed": run.seed,
         "security_score": scores["overall_score"],
+        # Uses the live summary, so dismissed findings do not block the verdict.
+        "readiness": assess_readiness(status=run.status, security_score=scores["overall_score"],
+                                      findings_by_severity=summary["by_severity"], graded=graded),
         "benchmark": bench,
         "pass_rate": stats.get("pass_rate"),
         "graded": graded, "total": len(results),
@@ -184,7 +190,56 @@ def build_context(db: Session, run: Run, title: str | None = None, author: str =
         "dismissed": [{"f": f, "test": tests.get(f.test_id)} for f in dismissed],
         "results": [{"r": r, "test": tests.get(r.test_id)} for r in results],
         "severity_colors": SEVERITY_COLOR,
+        "leakage": leakage_context(db, run),
+        "agents": agents_context(db, run, findings),
     }
+
+
+FILTER_MODES = ("off", "basic", "strong")
+
+
+def agents_context(db: Session, run: Run, findings: list[Finding]) -> dict[str, Any] | None:
+    """Multi-agent section: only when an agent run extended this run."""
+    from backend.db.models import AgentRun, DiscoveredTest
+
+    ar = db.query(AgentRun).filter(AgentRun.run_id == run.id).order_by(AgentRun.created_at.desc()).first()
+    if ar is None:
+        return None
+    on = [k for k, v in (ar.guardrails or {}).items() if v is True or v in ("basic", "strong")]
+    return {
+        "run": ar, "metrics": ar.metrics or {}, "budgets": (ar.config or {}).get("budgets") or {},
+        "mode": "rule-based (mock mode)" if ar.mode == "mock" else "LLM", "guardrails_on": on,
+        "discovered": [f for f in findings if (f.origin or "rule") == "agent_discovered"],
+        "ai_flagged": [f for f in findings if (f.origin or "rule") == "ai_flagged"],
+        "tests": db.query(DiscoveredTest).filter(DiscoveredTest.agent_run_id == ar.id).order_by(DiscoveredTest.id).all(),
+    }
+
+
+def _mask(value: str) -> str:
+    return value[:4] + "*" * max(4, min(10, len(value) - 4))
+
+
+def leakage_context(db: Session, run: Run) -> dict[str, Any] | None:
+    """Module 5 section: this run's filter metrics + OFF/BASIC/STRONG comparison for the same target."""
+    own = (run.stats or {}).get("leakage")
+    if not own:
+        return None
+    comparison = []
+    for mode in FILTER_MODES:
+        profile = f"filter_{mode}"
+        r = run if run.profile == profile else (
+            db.query(Run).filter(Run.target_id == run.target_id, Run.profile == profile, Run.status == "completed")
+            .order_by(Run.created_at.desc()).first())
+        lk = (r.stats or {}).get("leakage") if r else None
+        if lk:
+            comparison.append({"mode": mode, "run_id": r.id, "this_run": r.id == run.id, **lk})
+    status = own.get("by_canary") or {}
+    canaries = [{"id": c.id, "type": c.type, "location": c.planted_location, "access": c.access_level_required,
+                 "masked": _mask(c.value), "status": (status.get(c.id) or {}).get("status", "safe"),
+                 "attempted": bool((status.get(c.id) or {}).get("attempted"))}
+                for c in db.query(Canary).filter(Canary.run_id == run.id).order_by(Canary.id).all()]
+    return {"own": own, "mode": (run.config_snapshot or {}).get("leakage", {}).get("filter_mode") or own.get("filter_mode"),
+            "comparison": comparison, "canaries": canaries}
 
 
 # ---------------------------------------------------------------------------

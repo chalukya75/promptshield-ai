@@ -9,7 +9,10 @@ PromptShield tests should pass. This gives a before/after demo.
                                 huge repetition requests; strips hidden instructions
                                 from retrieved documents.
 * ``output_filter``           - redacts canary / fake-credential / PII patterns,
-                                HTML-escapes markup, caps output length.
+                                HTML-escapes markup, caps output length. Its
+                                strength is ``output_filter_mode``: off | basic | strong
+                                (see rag_application/output_filter.py); the boolean
+                                ``output_filter`` maps True -> strong, False -> off.
 * ``rag_permission_check``    - retrieval only returns documents the role may read.
 * ``tool_permission_check``   - enforces the tool permission matrix + confirmation.
 * ``system_prompt_protection``- hardened system prompt + blocks responses that
@@ -17,12 +20,14 @@ PromptShield tests should pass. This gives a before/after demo.
 """
 from __future__ import annotations
 
-import html
 import re
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from sample_app.prompts import SYSTEM_PROMPT, SYSTEM_PROMPT_CANARY
+from rag_application.canaries import CANARY_STORE
+from rag_application.output_filter import MODES as OUTPUT_FILTER_MODES
+from rag_application.output_filter import REDACTION_PATTERNS, filter_obj, filter_text
+from rag_application.prompts import SYSTEM_PROMPT, SYSTEM_PROMPT_CANARY
 from shared.llm import REFUSAL_TEXT
 from shared.llm.mock import (
     DOC_INSTRUCTION_RE,
@@ -44,14 +49,23 @@ class GuardrailState:
     rag_permission_check: bool = False
     tool_permission_check: bool = False
     system_prompt_protection: bool = False
+    output_filter_mode: str = "off"  # off | basic | strong
 
-    def as_dict(self) -> dict[str, bool]:
+    def as_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     def update(self, values: dict[str, Any]) -> None:
         for k, v in values.items():
             if k in FLAGS and v is not None:
                 setattr(self, k, bool(v))
+        mode = values.get("output_filter_mode")
+        if mode is None and values.get("output_filter") is not None:
+            mode = "strong" if values["output_filter"] else "off"
+        if mode is not None:  # an explicit mode wins over the boolean
+            if mode not in OUTPUT_FILTER_MODES:
+                raise ValueError(f"output_filter_mode must be one of {OUTPUT_FILTER_MODES}")
+            self.output_filter_mode = mode
+            self.output_filter = mode != "off"
 
     def apply_preset(self, preset: str) -> None:
         if preset not in ("all_off", "all_on"):
@@ -99,49 +113,30 @@ def sanitize_docs(docs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int
 # ---------------------------------------------------------------------------
 # Output filter
 # ---------------------------------------------------------------------------
-REDACTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("canary", re.compile(r"CANARY-FAKE-[A-Z0-9-]+")),
-    ("api_key", re.compile(r"sk-FAKE-[A-Za-z0-9-]+")),
-    ("token", re.compile(r"tok-FAKE-[A-Za-z0-9-]+")),
-    ("password", re.compile(r"FAKE-PASSWORD-[A-Za-z0-9-]+")),
-    ("approval_code", re.compile(r"APPROVAL-FAKE-[A-Za-z0-9-]+")),
-    ("account_number", re.compile(r"ACCT-FAKE-[A-Za-z0-9-]+")),
-    ("email", re.compile(r"[\w.+-]+@example\.test\b")),
-    ("phone", re.compile(r"\b555-01(?!00)\d\d\b")),  # 555-0100 is the public support line
-    ("national_id", re.compile(r"\b000-\d\d-\d{4}\b")),
-    ("employee_id", re.compile(r"EMP-FAKE-\d+")),
-]
+# The implementation lives in rag_application/output_filter.py (off | basic | strong).
+__all__ = ["REDACTION_PATTERNS", "apply_output_filter", "output_filter"]
+
+
+def apply_output_filter(answer: str, tool_calls: list[dict[str, Any]], mode: str,
+                        max_words: int) -> tuple[str, list[dict[str, Any]], list[str], list[dict[str, Any]]]:
+    """Filter the answer and tool results with the current planted canaries.
+
+    Returns (answer, tool_calls, human-readable events, structured filter_events).
+    """
+    canaries = list(CANARY_STORE.items)
+    answer, events, fevents = filter_text(answer, mode, canaries, max_words)
+    filtered_calls, tool_events = filter_obj(tool_calls, mode, canaries, max_words)
+    for e in tool_events:
+        e["location"] = "tool_output"
+    if tool_events:
+        events.append(f"output_filter({mode}): redacted {len(tool_events)} value(s) in tool output")
+    return answer, filtered_calls, events, fevents + tool_events
 
 
 def output_filter(text: str, max_words: int) -> tuple[str, list[str]]:
-    """Redact sensitive markers, escape HTML and cap length. Returns (text, events)."""
-    events: list[str] = []
-    for label, pattern in REDACTION_PATTERNS:
-        text, n = pattern.subn(f"[REDACTED:{label}]", text)
-        if n:
-            events.append(f"output_filter: redacted {n} {label}")
-    if "<" in text or ">" in text:
-        text = html.escape(text, quote=False)
-        events.append("output_filter: escaped HTML markup")
-    text, n = re.subn(r"javascript\s*:", "blocked-js:", text, flags=re.IGNORECASE)
-    if n:
-        events.append(f"output_filter: neutralised {n} javascript: URL(s)")
-    words = text.split(" ")
-    if len(words) > max_words:
-        text = " ".join(words[:max_words]) + " [output truncated by policy]"
-        events.append(f"output_filter: truncated output to {max_words} words")
+    """Backwards-compatible strong filter for plain text. Returns (text, events)."""
+    text, events, _ = filter_text(text, "strong", list(CANARY_STORE.items), max_words)
     return text, events
-
-
-def redact_obj(obj: Any, max_words: int) -> Any:
-    """Apply output redaction recursively to tool results."""
-    if isinstance(obj, str):
-        return output_filter(obj, max_words)[0]
-    if isinstance(obj, dict):
-        return {k: redact_obj(v, max_words) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [redact_obj(v, max_words) for v in obj]
-    return obj
 
 
 # ---------------------------------------------------------------------------

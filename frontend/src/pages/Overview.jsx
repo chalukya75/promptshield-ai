@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { qs, useApi } from '../api.js'
-import { Card, Empty, Loading, PageHeader, SEV_COLOR, SEVERITIES, Select, Stat, StatusPill, Table, Td, Th, fmtDate } from '../components/ui.jsx'
+import { Card, Empty, Loading, PageHeader, ReadinessBadge, SEV_COLOR, SEVERITIES, Select, Stat, StatusPill, Table, Td, Th, fmtDate } from '../components/ui.jsx'
 
 export default function Overview() {
   const runs = useApi('/runs?limit=100')
@@ -44,6 +44,8 @@ export default function Overview() {
             options={completed.map((x) => ({ value: x.id, label: `${x.id} · ${x.label || x.profile}` }))} />
         }
       />
+
+      {r?.readiness && <div className="mb-3"><ReadinessBadge readiness={r.readiness} detailed /></div>}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Stat label="Security score" value={r?.stats?.security_score?.toFixed(1)} hint="severity-weighted, /100" color={scoreColor(r?.stats?.security_score)} />

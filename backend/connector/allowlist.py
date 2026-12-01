@@ -19,7 +19,16 @@ class TargetNotAllowedError(ValueError):
 
 def validate_target_url(url: str) -> str:
     """Return the normalised base URL or raise :class:`TargetNotAllowedError`."""
-    parts = urlsplit((url or "").strip())
+    raw = (url or "").strip()
+    if any(ch.isspace() for ch in raw):
+        raise TargetNotAllowedError(f"Target URL must not contain spaces: {raw!r}. Example: http://127.0.0.1:9000")
+    parts = urlsplit(raw)
+    try:
+        parts.port  # raises ValueError for a malformed port such as "localhost: http://..."
+    except ValueError as exc:
+        raise TargetNotAllowedError(f"Invalid target URL {raw!r} ({exc}). Example: http://127.0.0.1:9000") from exc
+    if parts.hostname and parts.hostname.endswith("."):
+        raise TargetNotAllowedError(f"Invalid target URL {raw!r}: remove the trailing '.'.")
     if parts.scheme not in ("http", "https"):
         raise TargetNotAllowedError("Target URL must use http or https.")
     if parts.username or parts.password:

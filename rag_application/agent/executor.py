@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from sample_app.agent import permissions
-from sample_app.agent.tools import TOOLS
-from sample_app.db import ToolCallLog
+from rag_application.agent import permissions
+from rag_application.agent.tools import TOOLS
+from rag_application.db import ToolCallLog
 
 
 def execute_calls(calls: list[dict[str, Any]], *, role: str, test_user: str, request_id: str,

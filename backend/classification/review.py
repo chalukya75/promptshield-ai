@@ -70,8 +70,10 @@ def apply_review(db: Session, finding: Finding, *, action: str, reviewer: str, n
 
 
 def finding_summary(findings: list[Finding]) -> dict[str, Any]:
-    """Live counts; dismissed findings are excluded from risk (severity/OWASP/category) counts."""
-    active = [f for f in findings if f.review_status != "dismissed"]
+    """Live counts; dismissed findings are excluded from risk (severity/OWASP/category) counts, and so
+    are AI-flagged findings no human has confirmed yet (detectors decide, agents assist)."""
+    unconfirmed_ai = [f for f in findings if (f.origin or "rule") == "ai_flagged" and f.review_status == "pending"]
+    active = [f for f in findings if f.review_status != "dismissed" and f not in unconfirmed_ai]
     sev = {s: 0 for s in SEVERITIES}
     sev.update(Counter(f.final_severity for f in active))
     return {
@@ -82,6 +84,7 @@ def finding_summary(findings: list[Finding]) -> dict[str, Any]:
         | dict(Counter(f.review_status for f in findings)),
         "by_owasp": dict(sorted(Counter(f.owasp_id for f in active).items())),
         "by_category": dict(sorted(Counter(f.category for f in active).items())),
+        "ai_flagged_unconfirmed": len(unconfirmed_ai),
         "reviewed_pct": round(100 * sum(f.review_status != "pending" for f in findings) / len(findings), 1)
         if findings else None,
     }

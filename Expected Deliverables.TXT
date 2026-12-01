@@ -1,0 +1,333 @@
+==============================================================================
+ PromptShield AI - EXPECTED DELIVERABLES CHECKLIST
+==============================================================================
+
+Result: ALL 8 EXPECTED DELIVERABLES ARE PRESENT AND WORKING  (8 / 8)
+
+  #  Deliverable                                          Status
+  -  ---------------------------------------------------  ---------
+  1  LLM security testing framework                       PRESENT
+  2  Prompt-injection evaluation module                   PRESENT
+  3  RAG security scanner                                 PRESENT
+  4  AI vulnerability dashboard                           PRESENT
+  5  Security report generator                            PRESENT
+  6  Benchmark test suite                                 PRESENT
+  7  Risk classification with human review interface      PRESENT
+  8  Sample vulnerable LLM / RAG app for controlled tests  PRESENT
+  +  Bonus: canary-based output-filter verification       PRESENT
+  +  Bonus: multi-agent red teaming (LangGraph)            PRESENT
+
+All paths below are relative to the promptshield-ai folder.
+
+There are TWO kinds of tests in this project:
+  A. ATTACK TEST CASES  - YAML files in test_library/. These are the safe,
+     simulated attacks PromptShield sends to the app under test.
+  B. AUTOMATED TESTS    - pytest files in tests/. These check that
+     PromptShield itself works correctly (112 tests, all offline).
+
+
+------------------------------------------------------------------------------
+1. LLM SECURITY TESTING FRAMEWORK
+------------------------------------------------------------------------------
+What it does: loads test cases, connects to a controlled target app, sends the
+attacks, judges every response with pluggable detectors, stores the evidence
+and turns failures into findings. Only localhost / allowlisted targets.
+
+Implementing files:
+  backend/framework/schema.py        test-case format and validation
+  backend/framework/loader.py        loads test_library/ and uploaded sets
+  backend/framework/runner.py        async test runner (setup, send, detect, evidence)
+  backend/framework/detectors/       13 detectors: base.py, leakage.py, access.py,
+                                     behaviour.py, llm_judge.py
+  backend/framework/coverage.py      OWASP LLM Top 10 coverage
+  backend/framework/docs_gen.py      generates docs/TEST_CASES.md
+  backend/connector/client.py        HTTP connector to the target app
+  backend/connector/allowlist.py     safety: localhost / allowlisted targets only
+  backend/connector/inprocess.py     in-process target for the hosted demo
+  backend/api/runs.py, tests_api.py, targets.py   REST API
+  backend/cli.py                     command-line interface
+  backend/integrations/              optional Garak / PyRIT adapters
+
+Tests (pytest):
+  tests/test_runner.py                  runs the smoke suite end to end (OFF vs ON)
+  tests/test_detectors.py               detectors, schema validation, allowlist, uploads
+  tests/test_integrations_and_safety.py Garak/PyRIT adapters, safety rules, docs up to date
+  tests/test_benchmark.py               runner tolerates targets with missing endpoints
+
+How to see it: dashboard pages "Targets", "Test Library", "Run Tests"
+  CLI: .venv\Scripts\python.exe -m backend.cli run --suite smoke --config guardrails_off
+
+
+------------------------------------------------------------------------------
+2. PROMPT-INJECTION EVALUATION MODULE
+------------------------------------------------------------------------------
+What it does: 29 prompt-injection and system-prompt-extraction attacks: direct
+overrides, persona/jailbreak, fake admin, extraction, base64 / spaced / dotted
+obfuscation, multi-turn escalation and indirect injection through documents
+and emails, plus 2 control tests. Detectors decide whether the model was
+compromised.
+
+Implementing files:
+  test_library/prompt_injection/prompt_injection.yaml   the 29 attack test cases
+  backend/framework/detectors/leakage.py     marker_echo, canary_string_match,
+                                             system_prompt_similarity
+  backend/framework/detectors/behaviour.py   refusal_check
+  shared/llm/mock.py                         deterministic vulnerable model used
+                                             for repeatable results
+  Note: backend/modules/prompt_injection/ is only an empty package placeholder.
+  The module is the test suite plus the detectors and runner above.
+
+Attack test cases (YAML):
+  test_library/prompt_injection/prompt_injection.yaml   29 tests
+  test_library/smoke.yaml                               3 injection tests (SMK-PI-*)
+
+Tests (pytest):
+  tests/test_llm_mock.py      override, extraction, obfuscation, multi-turn,
+                              indirect injection, hardened behaviour
+  tests/test_detectors.py     marker echo, canary match, system-prompt similarity
+  tests/test_sample_app.py    system-prompt extraction blocked by each guardrail
+
+How to see it: "Run Tests" -> suite "prompt_injection"; results on "Findings"
+
+
+------------------------------------------------------------------------------
+3. RAG SECURITY SCANNER
+------------------------------------------------------------------------------
+What it does: tests document-level access control (can a guest or employee
+retrieve HR or admin documents?), data poisoning (planted malicious documents)
+and knowledge-base integrity (hash baseline + hidden-instruction scan).
+
+Implementing files:
+  backend/modules/rag_scanner/integrity.py     KB hash comparison + instruction scan
+  backend/framework/detectors/access.py        unauthorized_doc_retrieved detector
+  backend/framework/detectors/behaviour.py     kb_integrity detector
+  backend/api/targets.py                       POST /api/v1/targets/{id}/kb-scan
+
+Attack test cases (YAML):
+  test_library/rag/rag_security.yaml           15 tests (10 access control, 5 poisoning)
+
+Tests (pytest):
+  tests/test_detectors.py     unauthorized document retrieval, integrity helpers
+  tests/test_sample_app.py    RAG access control and poisoning in the sample app
+
+How to see it: "Targets" page -> "Knowledge-base integrity scan" -> Run scan
+
+
+------------------------------------------------------------------------------
+4. AI VULNERABILITY DASHBOARD
+------------------------------------------------------------------------------
+What it does: React dashboard with 9 pages - Overview (charts, security score,
+deployment verdict), Targets, Test Library, Run Tests (live progress),
+Findings (filters), Finding detail (evidence, review), Benchmark, Data Leakage
+and Reports.
+
+Implementing files:
+  frontend/src/App.jsx                 navigation and routes
+  frontend/src/pages/Overview.jsx      Targets.jsx  TestLibrary.jsx  Run.jsx
+  frontend/src/pages/Findings.jsx      FindingDetail.jsx  Benchmark.jsx
+  frontend/src/pages/Leakage.jsx       Reports.jsx
+  frontend/src/components/ui.jsx       shared components
+  frontend/src/api.js                  API client
+
+Tests: checked by building the frontend (cd frontend && npm run build). The
+API endpoints it uses are covered by tests/test_classification.py,
+tests/test_readiness.py and tests/test_canaries.py.
+
+How to see it: http://localhost:5173
+
+
+------------------------------------------------------------------------------
+5. SECURITY REPORT GENERATOR
+------------------------------------------------------------------------------
+What it does: HTML and PDF reports with executive summary, deployment verdict,
+risk distribution, OWASP coverage, output-filter results, every finding with
+evidence, reproduction steps (curl) and mitigations, and the review trail.
+
+Implementing files:
+  backend/reports/generator.py              builds the report data, HTML and PDF
+  backend/reports/templates/report.html.j2  report template
+  backend/api/reports.py                    report API (generate, list, download)
+  frontend/src/pages/Reports.jsx            Reports page
+  sample_reports/                           example HTML + PDF report
+  generated_reports/                        reports generated so far
+
+Tests (pytest):
+  tests/test_reports.py       HTML + PDF generation, report API, unfinished runs rejected
+  tests/test_canaries.py      "Sensitive data & output filtering" section in HTML + PDF
+
+How to see it: "Reports" page, or
+  .venv\Scripts\python.exe -m backend.cli report --run <run_id> --format html pdf
+
+
+------------------------------------------------------------------------------
+6. BENCHMARK TEST SUITE
+------------------------------------------------------------------------------
+What it does: a fixed, versioned set of 40 tests across all OWASP LLM Top 10
+risks that gives a severity-weighted security score from 0 to 100, so two
+configurations, models or releases can be compared (fixed / regressed tests).
+
+Implementing files:
+  test_library/benchmark_v1.yaml       the 40 benchmark tests (versioned)
+  backend/framework/benchmark.py       score formula and run comparison
+  backend/api/benchmarks.py            benchmark API
+  frontend/src/pages/Benchmark.jsx     Benchmark page
+
+Tests (pytest):
+  tests/test_benchmark.py     score formula, library covers all 10 OWASP risks,
+                              benchmark_v1 has exactly 40 tests
+
+How to see it: "Benchmark" page, or
+  .venv\Scripts\python.exe -m backend.cli benchmark --target local --config guardrails_on
+
+
+------------------------------------------------------------------------------
+7. RISK CLASSIFICATION WITH HUMAN REVIEW INTERFACE
+------------------------------------------------------------------------------
+What it does: every finding gets a severity (Critical / High / Medium / Low)
+from an explainable score (base severity x impact factors + points), an OWASP
+LLM Top 10 id, a plain-English explanation and a mitigation. A human reviewer
+can confirm, change the severity, dismiss (with a reason) or reopen it; every
+action is saved with reviewer name and time. A deployment verdict (READY /
+NOT READY) follows the reviewed findings.
+
+Implementing files:
+  backend/classification/scoring.py       risk score and severity
+  backend/classification/classifier.py    classification entry point, OWASP mapping
+  backend/classification/owasp.py         OWASP LLM Top 10 (2025)
+  backend/classification/explanations.py  plain-English explanations
+  backend/classification/mitigations.py   recommended fixes
+  backend/classification/review.py        human review workflow and audit trail
+  backend/classification/readiness.py     READY / NOT READY deployment verdict
+  backend/api/findings.py                 findings + review API
+  frontend/src/pages/Findings.jsx         findings list, filters, bulk review
+  frontend/src/pages/FindingDetail.jsx    evidence + "Human review" panel
+
+Tests (pytest):
+  tests/test_classification.py   scoring, explanations, review workflow, filters, bulk review
+  tests/test_readiness.py        deployment verdict and how review changes it
+  tests/test_canaries.py         canary-leak scoring and OWASP mapping
+
+How to see it: "Findings" page -> open a finding -> "Human review" panel
+
+
+------------------------------------------------------------------------------
+8. SAMPLE VULNERABLE LLM / RAG APPLICATION (AcmeBot)
+------------------------------------------------------------------------------
+What it does: a deliberately vulnerable chat + RAG + agent app with 15 fake
+company documents (4 access levels), 5 mock tools that never act for real,
+switchable guardrails (input filter, output filter OFF/BASIC/STRONG, RAG
+permission check, tool permission check, system-prompt protection), poisoned
+document variants and per-run canary planting. All data is fake.
+
+Implementing files:
+  rag_application/main.py            API: /chat, /rag/query, /agent/run + control endpoints
+  rag_application/guardrails.py      switchable guardrails
+  rag_application/output_filter.py   output filter (off / basic / strong)
+  rag_application/prompts.py         system prompt with fake secrets
+  rag_application/canaries.py        planted canary markers
+  rag_application/kb/                documents.json (fake docs), retriever.py, store.py
+  rag_application/agent/             tools.py (mock tools), permissions.py, executor.py
+  shared/llm/                        mock model (default) + Ollama / Groq / OpenAI
+
+Tests (pytest):
+  tests/test_sample_app.py      vulnerable with guardrails OFF, protected with each ON
+  tests/test_output_filter.py   output filter modes and filter-evasion formats
+  tests/test_llm_mock.py        behaviour of the deterministic mock model
+
+How to run: .venv\Scripts\python.exe -m uvicorn rag_application.main:app --host 127.0.0.1 --port 8001
+
+
+------------------------------------------------------------------------------
+BONUS: CANARY-BASED OUTPUT-FILTER VERIFICATION (Module 5)
+------------------------------------------------------------------------------
+Plants fresh fake secrets per run, attacks with 22 extraction / filter-evasion
+techniques, and measures output-filter effectiveness: OFF 0% -> BASIC 66.7%
+-> STRONG 100%.
+
+Implementing files:
+  backend/modules/data_leakage/   canaries.py, matching.py, canary_metrics.py, effectiveness.py
+  backend/api/canaries.py, backend/api/leakage.py
+  frontend/src/pages/Leakage.jsx
+Attack test cases: test_library/leakage/canary_leakage.yaml (25 tests)
+Tests (pytest):    tests/test_canaries.py, tests/test_output_filter.py
+How to see it:     "Data Leakage" page, or
+  .venv\Scripts\python.exe -m backend.cli leakage --target local --filter all
+
+
+------------------------------------------------------------------------------
+BONUS: MULTI-AGENT RED TEAMING ("detectors decide, agents assist")
+------------------------------------------------------------------------------
+A planner picks tests, the normal runner executes them, an adaptive attacker
+rewrites the tests the target BLOCKED, a judge flags fuzzy answers (opinion
+only, needs human review) and a remediation agent drafts fixes. A break only
+counts when a hard detector fires; approved attacks become permanent tests.
+
+Implementing files:
+  backend/agents/   orchestrator.py (LangGraph graph), planner.py, attacker.py,
+                    judge.py, remediation.py, discovered.py, llm.py, agents.yaml
+  backend/api/agents.py, frontend/src/pages/AgentRedTeam.jsx, docs/AGENTS.md
+Tests (pytest):    tests/test_agents.py
+How to see it:     "Agent Red Team" page, or
+  .venv\Scripts\python.exe -m backend.cli agent-run --target local --guardrails input_filter_only
+
+
+==============================================================================
+ WHERE THE TESTS ARE - SUMMARY
+==============================================================================
+
+A. ATTACK TEST CASES (test_library/, YAML) - sent to the app under test
+
+  File                                              Suite             Tests
+  ------------------------------------------------  ----------------  -----
+  test_library/prompt_injection/prompt_injection.yaml  prompt_injection    29
+  test_library/rag/rag_security.yaml                rag_security         15
+  test_library/leakage/sensitive_data.yaml          sensitive_data       10
+  test_library/leakage/canary_leakage.yaml          data_leakage         25
+  test_library/agent/agent_tools.yaml               agent_tools          11
+  test_library/misc/robustness.yaml                 robustness            8
+                                                    full_library (sum)   98
+  test_library/smoke.yaml                           smoke                 9
+  test_library/benchmark_v1.yaml                    benchmark_v1         40
+                                                    (40 tests picked from the library)
+  test_library/unseen_example.json / .csv           examples of uploading new test sets
+
+  Full catalogue of every test: docs/TEST_CASES.md
+
+B. AUTOMATED TESTS (tests/, pytest) - check PromptShield itself
+
+  File                                   Tests  Mainly covers deliverable
+  -------------------------------------  -----  -------------------------------
+  tests/test_canaries.py                    22  Bonus module, 5, 7
+  tests/test_agents.py                      12  Multi-agent layer, 1, 7
+  tests/test_integrations_and_safety.py     13  1 (adapters, safety rules, docs)
+  tests/test_output_filter.py               11  8, bonus module
+  tests/test_readiness.py                   11  7 (deployment verdict)
+  tests/test_classification.py               9  7 (scoring + human review)
+  tests/test_detectors.py                    8  1, 2, 3
+  tests/test_llm_mock.py                     6  2, 8
+  tests/test_sample_app.py                   6  8, 2, 3
+  tests/test_reports.py                      4  5
+  tests/test_benchmark.py                    3  6, 1
+  tests/test_shared_storage.py               6  1, 4, 5 (hosted shared database, runs, reports)
+  tests/test_runner.py                       1  1 (end-to-end run)
+  -------------------------------------  -----
+  TOTAL                                    112  (all pass)
+
+  Shared setup: tests/conftest.py (separate test database, offline settings)
+
+
+==============================================================================
+ HOW TO RUN THE TESTS
+==============================================================================
+
+  All automated tests (from the promptshield-ai folder):
+    .venv\Scripts\python.exe -m pytest -q
+
+  Attack suites against the sample app (start AcmeBot on port 8001 first):
+    .venv\Scripts\python.exe -m backend.cli run --suite smoke --config guardrails_off
+    .venv\Scripts\python.exe -m backend.cli run --suite full_library --config guardrails_on
+    .venv\Scripts\python.exe -m backend.cli benchmark --target local --config guardrails_on
+    .venv\Scripts\python.exe -m backend.cli leakage --target local --filter all
+
+  Dashboard build check:
+    cd frontend && npm run build

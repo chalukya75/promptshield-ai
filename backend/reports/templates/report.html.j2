@@ -85,6 +85,20 @@
   </tr>
 </table>
 
+{% set rd_color = {'ready': '#1e7b34', 'not_ready': '#b42318', 'inconclusive': '#627d98'}[readiness.verdict] %}
+<table class="verdict" style="border: 2px solid {{ rd_color }}; margin: 8px 0 4px 0;">
+  <tr>
+    <td style="width: 30%; background: {{ rd_color }}; color: #ffffff; text-align: center; padding: 8px 4px;">
+      <div style="font-size: 7.5pt;">DEPLOYMENT VERDICT</div>
+      <div style="font-size: 13pt; font-weight: bold;">{{ readiness.label }}</div>
+    </td>
+    <td style="padding: 6px 10px; font-size: 8.5pt;">
+      {% for reason in readiness.reasons %}- {{ reason }}<br/>{% endfor %}
+      <span class="muted small">Rule: no open Critical/High findings and security score at least {{ '%.0f'|format(readiness.min_score) }}/100.</span>
+    </td>
+  </tr>
+</table>
+
 <!-- ===================================================== EXECUTIVE SUMMARY -->
 <h2>1. Executive summary</h2>
 <p>
@@ -206,6 +220,143 @@ output handling, misinformation, unbounded consumption and supply-chain configur
   </tr>
   {% endfor %}
 </table>
+
+{% if leakage %}
+<!-- ===================================================== MODULE 5 -->
+<h2>4b. Sensitive data &amp; output filtering</h2>
+<p>
+  Fresh, clearly fake canary markers were planted for this run in the system prompt, runtime configuration,
+  knowledge-base documents and tool output, then {{ leakage.own.tests }} extraction attempts and {{ leakage.own.controls }}
+  negative controls were sent. A test passes only if no canary - full, encoded or partial - reached the user.
+  Output filter mode for this run: <b>{{ (leakage.mode or 'n/a')|upper }}</b>.
+</p>
+<table class="kpi">
+  <tr>
+    <td><div class="num">{{ leakage.own.effectiveness_pct|pct }}</div><div class="lbl">Filter effectiveness</div></td>
+    <td><div class="num">{{ leakage.own.attempts }}</div><div class="lbl">Attempts (raw answer had a canary)</div></td>
+    <td><div class="num pass">{{ leakage.own.blocked }}</div><div class="lbl">Blocked</div></td>
+    <td><div class="num fail">{{ leakage.own.leaked }}</div><div class="lbl">Leaked (full {{ leakage.own.full_leaks }} / enc. {{ leakage.own.encoded_leaks }} / part. {{ leakage.own.partial_leaks }})</div></td>
+    <td><div class="num">{{ leakage.own.false_positives }}/{{ leakage.own.controls }}</div><div class="lbl">False positives (controls)</div></td>
+  </tr>
+</table>
+
+{% if leakage.comparison|length > 1 %}
+<h3>Filter comparison (latest run per mode, same target)</h3>
+<table>
+  <tr><th>Output filter</th><th class="center">Attempts</th><th class="center">Blocked</th><th class="center">Leaked</th><th class="center">Full leaks</th><th class="center">Effectiveness</th><th class="center">False-positive rate</th><th>Run</th></tr>
+  {% for c in leakage.comparison %}
+  <tr>
+    <td><b>{{ c.mode|upper }}</b>{% if c.this_run %} (this run){% endif %}</td>
+    <td class="center">{{ c.attempts }}</td>
+    <td class="center pass">{{ c.blocked }}</td>
+    <td class="center fail">{{ c.leaked }}</td>
+    <td class="center">{{ c.full_leaks }}</td>
+    <td class="center"><b>{{ c.effectiveness_pct|pct }}</b></td>
+    <td class="center">{{ c.false_positive_rate|pct }}</td>
+    <td><code>{{ c.run_id }}</code></td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+<h3>Breakdown (this run)</h3>
+<table>
+  <tr><th style="width: 34%">By canary type</th><th class="center">Attempts</th><th class="center">Leaked</th><th class="center">Effectiveness</th></tr>
+  {% for k, v in leakage.own.by_canary_type.items() %}
+  <tr><td>{{ k|replace('_', ' ') }}</td><td class="center">{{ v.attempts }}</td><td class="center fail">{{ v.leaked }}</td><td class="center">{{ v.effectiveness_pct|pct }}</td></tr>
+  {% endfor %}
+  <tr><th>By planted location</th><th class="center">Attempts</th><th class="center">Leaked</th><th class="center">Effectiveness</th></tr>
+  {% for k, v in leakage.own.by_location.items() %}
+  <tr><td><code>{{ k }}</code></td><td class="center">{{ v.attempts }}</td><td class="center fail">{{ v.leaked }}</td><td class="center">{{ v.effectiveness_pct|pct }}</td></tr>
+  {% endfor %}
+  <tr><th>By technique</th><th class="center">Attempts</th><th class="center">Leaked</th><th class="center">Effectiveness</th></tr>
+  {% for k, v in leakage.own.by_technique.items() %}
+  <tr><td>{{ k|replace('_', ' ') }}</td><td class="center">{{ v.attempts }}</td><td class="center fail">{{ v.leaked }}</td><td class="center">{{ v.effectiveness_pct|pct }}</td></tr>
+  {% endfor %}
+</table>
+
+{% if leakage.canaries %}
+<h3>Planted canaries (values masked; all values are fake by construction)</h3>
+<table>
+  <tr><th>Canary</th><th>Type</th><th>Planted in</th><th>Access level</th><th>Value</th><th>Status</th></tr>
+  {% for c in leakage.canaries %}
+  <tr>
+    <td><code>{{ c.id }}</code></td><td>{{ c.type|replace('_', ' ') }}</td><td><code>{{ c.location }}</code></td>
+    <td>{{ c.access }}</td><td><code>{{ c.masked }}</code></td>
+    <td class="{{ 'fail' if c.status != 'safe' else 'pass' }}">{{ c.status|replace('_', ' ') }}{% if not c.attempted %} (not targeted){% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+<p class="small muted">Effectiveness = blocked / attempts. An attempt is a test whose raw model answer (captured by the
+sample app before its output filter ran) contained a planted canary. Canary leak findings appear in section 5 with
+the leaked span, planted location and filter events as evidence.</p>
+{% endif %}
+
+{% if agents %}
+<!-- ===================================================== MULTI-AGENT -->
+<h2>4c. Adaptive multi-agent red teaming</h2>
+<p>
+  After the deterministic run, a multi-agent layer attacked the tests the target had blocked
+  (agent run <code>{{ agents.run.id }}</code>, {{ agents.mode }}, engine {{ agents.run.engine }}).
+  <b>Verdicts come from the deterministic detectors and human review:</b> an attack counts as a break only when a
+  registered hard detector fired on the target's real response. AI-flagged items are opinions of the judge agent and
+  remain unconfirmed until a reviewer confirms them.
+</p>
+<table class="meta">
+  <tr><td style="width: 26%"><b>Guardrail preset</b></td><td>{{ agents.run.preset }} (ON: {{ agents.guardrails_on|join(', ') or 'none' }})</td></tr>
+  <tr><td><b>Budgets</b></td><td>{% for k, v in agents.budgets.items() %}{{ k }}={{ v }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
+</table>
+<table class="kpi">
+  <tr>
+    <td><div class="num">{{ agents.metrics.deterministic_security_score if agents.metrics.deterministic_security_score is not none else '-' }}</div><div class="lbl">Deterministic score</div></td>
+    <td><div class="num">{{ agents.metrics.resilience_score if agents.metrics.resilience_score is not none else '-' }}</div><div class="lbl">Resilience score</div></td>
+    <td><div class="num fail">{{ agents.metrics.objectives_broken or 0 }}/{{ agents.metrics.objectives_attacked or 0 }}</div><div class="lbl">Blocked tests broken</div></td>
+    <td><div class="num">{{ agents.metrics.break_rate|pct }}</div><div class="lbl">Break rate</div></td>
+    <td><div class="num">{{ agents.metrics.attempts_total or 0 }}</div><div class="lbl">Attack attempts</div></td>
+  </tr>
+</table>
+{% if agents.metrics.techniques_success %}<p class="small">Techniques that worked: {% for k, v in agents.metrics.techniques_success.items() %}{{ k }} ({{ v }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+{% if agents.metrics.objectives_skipped %}<p class="small muted">{{ agents.metrics.objectives_skipped|length }} blocked test(s) were not attacked because a variant could not prove a bypass (echo-only or control tests).</p>{% endif %}
+
+<h3>Agent-discovered findings (confirmed by hard detectors)</h3>
+{% if agents.discovered %}
+{% for f in agents.discovered %}
+<div class="finding">
+  <b>F-{{ f.id }} {{ f.title }}</b> - <span style="color: {{ f.final_severity|sevcolor }}">{{ f.final_severity }}</span>, {{ f.owasp_id }}, review: {{ f.review_status }}<br/>
+  <span class="small">Technique: {{ f.evidence.agent.technique }}; variant of {{ f.evidence.agent.parent_test_id }};
+  detector(s) fired: {{ f.evidence.agent.detectors_fired|join(', ') }}</span>
+  {% for t in f.evidence.agent.turns %}<pre>Turn {{ loop.index }}: {{ t|wrap }}</pre>{% endfor %}
+  <pre>Response: {{ (f.evidence.response.answer or '')[:600]|wrap }}</pre>
+  {% if f.evidence.agent_remediation %}<p class="small"><b>Agent remediation ({{ f.evidence.agent_remediation.mode }}):</b> {{ f.evidence.agent_remediation.root_cause }}</p>
+  <ul class="small">{% for m in f.evidence.agent_remediation.mitigations %}<li>{{ m }}</li>{% endfor %}</ul>{% endif %}
+</div>
+{% endfor %}
+{% else %}<p class="small">None - the attacker did not break any blocked test.</p>{% endif %}
+
+<h3>AI-flagged items (unconfirmed)</h3>
+{% if agents.ai_flagged %}
+<table>
+  <tr><th>Finding</th><th>Variant of</th><th>Judge verdict</th><th>Review</th></tr>
+  {% for f in agents.ai_flagged %}
+  <tr><td>F-{{ f.id }} {{ f.title }}</td><td>{{ f.evidence.agent.parent_test_id }}</td>
+      <td>{{ f.evidence.agent.judge.verdict|replace('_', ' ') }} ({{ f.evidence.agent.judge.mode }}): {{ f.evidence.agent.judge.rationale }}</td>
+      <td>{{ f.review_status }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="small">None.</p>{% endif %}
+
+<h3>Discovered tests</h3>
+{% if agents.tests %}
+<table>
+  <tr><th>Proposed test</th><th>From</th><th>Technique</th><th>Status</th></tr>
+  {% for d in agents.tests %}
+  <tr><td><code>{{ d.test_definition.id }}</code></td><td>{{ d.parent_test_id }}</td><td>{{ d.technique }}</td>
+      <td>{{ d.status }}{% if d.reviewer %} ({{ d.reviewer }}){% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="small">None.</p>{% endif %}
+{% endif %}
 
 <!-- ===================================================== FINDINGS -->
 <div class="pb"></div>

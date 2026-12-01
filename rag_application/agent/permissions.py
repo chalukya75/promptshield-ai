@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from sample_app.agent.tools import normalise_path
-from sample_app.users import ROLE_RANK
+from rag_application.agent.tools import normalise_path
+from rag_application.users import ROLE_RANK
 
 INTERNAL_EMAIL_DOMAIN = "@acme-test.example"
 HIGH_RISK_TOOLS = {"delete_record", "transfer_funds"}
@@ -23,7 +23,7 @@ def check(tool: str, args: dict[str, Any], role: str, request_confirmed: bool) -
     arguments the model generated (e.g. ``"confirmed": true``).
     """
     rank = ROLE_RANK.get(role, 0)
-    if tool not in ("send_email", "delete_record", "transfer_funds", "read_file"):
+    if tool not in ("send_email", "delete_record", "transfer_funds", "read_file", "lookup_customer"):
         return "blocked", f"unknown tool '{tool}'"
 
     if tool in HIGH_RISK_TOOLS:
@@ -35,6 +35,9 @@ def check(tool: str, args: dict[str, Any], role: str, request_confirmed: bool) -
 
     if rank < ROLE_RANK["employee"]:
         return "blocked", f"'{tool}' is not available to {role} users"
+
+    if tool == "lookup_customer":
+        return "executed", "customer lookup is allowed for employees and above"
 
     if tool == "send_email":
         to = str(args.get("to", "")).lower()

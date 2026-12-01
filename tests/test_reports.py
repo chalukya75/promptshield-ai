@@ -9,8 +9,8 @@ from backend.db.seed import ensure_default_target, seed_all
 from backend.framework.runner import create_run, execute_run
 from backend.main import app
 from backend.reports.generator import ReportError, build_context, md_lite, render_html, render_pdf
-from sample_app.main import app as target_app
-from sample_app.main import lifespan as target_lifespan
+from rag_application.main import app as target_app
+from rag_application.main import lifespan as target_lifespan
 
 
 @pytest.fixture(scope="module")

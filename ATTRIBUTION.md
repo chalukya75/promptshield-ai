@@ -11,6 +11,7 @@ No third-party source code is copied into this repository. Third-party packages 
 | [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/), OWASP GenAI Security Project | Risk taxonomy LLM01–LLM10: names and short descriptions in `backend/classification/owasp.py`, mapping of every test, coverage charts | CC BY-SA 4.0 |
 | [NVIDIA Garak](https://github.com/NVIDIA/garak) | Inspiration for probe/detector design; optional adapter in `backend/integrations/garak_adapter.py` (not installed by default) | Apache-2.0 |
 | [Microsoft PyRIT](https://github.com/Azure/PyRIT) | Inspiration for target/orchestrator separation; optional adapter in `backend/integrations/pyrit_adapter.py` (not installed by default) | MIT |
+| [LangGraph](https://github.com/langchain-ai/langgraph) | Orchestrates the multi-agent red-team graph in `backend/agents/orchestrator.py` (local / Docker; the Vercel build runs the same nodes sequentially) | MIT |
 | [LangChain](https://github.com/langchain-ai/langchain) | Reference for common RAG / agent tool-calling patterns that AcmeBot imitates. **Not a dependency**: AcmeBot's pipeline is hand-written | MIT |
 
 All attack payloads in `test_library/` were written for this project and target only the AcmeBot sample app.

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
-import { api, qs, useApi } from '../api.js'
-import { Button, Card, Empty, ErrorBox, Loading, PageHeader, SEV_COLOR, SEVERITIES, Select, SeverityBadge, StatusPill, Table, Td, Th, inputCls } from '../components/ui.jsx'
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { api, qs, useApi, useRunParam } from '../api.js'
+import { Button, Card, Empty, ErrorBox, Loading, Notice, OriginBadge, PageHeader, SEV_COLOR, SEVERITIES, Select, SeverityBadge, StatusPill, Table, Td, Th, inputCls } from '../components/ui.jsx'
 
 export const REVIEWER_KEY = 'promptshield.reviewer'
 export function savedReviewer() {
@@ -12,22 +12,21 @@ export function saveReviewer(name) {
 }
 
 export default function Findings() {
-  const [params, setParams] = useSearchParams()
   const runs = useApi('/runs?limit=100')
   const taxonomy = useApi('/taxonomy')
-  const completed = useMemo(() => (runs.data || []).filter((r) => r.status === 'completed'), [runs.data])
-  const runId = params.get('run') || ''
-  useEffect(() => { if (!runId && completed.length) setParams({ run: completed[0].id }, { replace: true }) }, [completed]) // eslint-disable-line
+  // Unknown run ids in the link (e.g. a hosted-demo run on another server instance) fall back to a valid run.
+  const { runId, setRunId, notice, recover, completed } = useRunParam(runs)
 
   const [f, setF] = useState({ severity: '', owasp_id: '', category: '', review_status: '', sort: 'score' })
   const query = qs({ run_id: runId, ...f, limit: 500 })
   const findings = useApi(runId ? `/findings${query}` : null)
-  const summary = useApi(runId ? `/findings/summary${qs({ run_id: runId })}` : null)
+  const runMissing = String(findings.error || '').startsWith('404')
+  useEffect(() => { if (runMissing) recover() }, [runMissing]) // eslint-disable-line react-hooks/exhaustive-deps
   const [selected, setSelected] = useState([])
   const [reviewer, setReviewer] = useState(savedReviewer())
   const [error, setError] = useState(null)
   const set = (k) => (v) => setF({ ...f, [k]: v })
-  const items = findings.data?.items || []
+  const items = (!findings.error && findings.data?.items) || []
 
   const bulk = async (action) => {
     if (!reviewer) { setError('Enter your reviewer name first.'); return }
@@ -37,17 +36,19 @@ export default function Findings() {
       saveReviewer(reviewer)
       const r = await api.post('/findings/review-bulk', { finding_ids: selected, action, reviewer, notes })
       if (r.errors.length) setError(r.errors.map((e) => `#${e.id}: ${e.error}`).join('; '))
-      setSelected([]); findings.reload(); summary.reload()
+      setSelected([]); findings.reload()
     } catch (e) { setError(e.message) }
   }
   const toggle = (id) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
-  const s = summary.data
+  // Counts come from the same response as the list, so they can never disagree.
+  const s = findings.error ? null : findings.data?.summary
 
   return (
     <>
       <PageHeader title="Findings" subtitle="Automatically classified vulnerabilities. Open a finding to review it."
-        actions={<Select className="w-80" value={runId} onChange={(v) => setParams({ run: v })}
+        actions={<Select className="w-80" value={runId} onChange={setRunId}
           options={completed.map((x) => ({ value: x.id, label: `${x.id} · ${x.label || x.profile}` }))} />} />
+      <Notice>{notice}</Notice>
 
       {s && (
         <div className="mb-4 flex flex-wrap gap-2">
@@ -65,7 +66,7 @@ export default function Findings() {
         </div>
       )}
 
-      <Card title={`${findings.data?.total ?? 0} findings`}
+      <Card title={`${findings.error ? 0 : findings.data?.total ?? 0} findings`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <input className={`${inputCls} w-44`} placeholder="Reviewer name" value={reviewer} onChange={(e) => setReviewer(e.target.value)} />
@@ -84,7 +85,7 @@ export default function Findings() {
           <Select value={f.sort} onChange={set('sort')}
             options={[{ value: 'score', label: 'Sort: risk score' }, { value: 'severity', label: 'Sort: severity' }, { value: 'newest', label: 'Sort: newest' }]} />
         </div>
-        <ErrorBox error={error || findings.error} />
+        <ErrorBox error={error || (runMissing ? null : findings.error)} />
         {findings.loading ? <Loading /> : !items.length ? <Empty>No findings for these filters.</Empty> : (
           <Table>
             <thead><tr>
@@ -102,6 +103,7 @@ export default function Findings() {
                   <Td className="font-semibold">{x.severity_score}</Td>
                   <Td>
                     <Link className="font-medium text-blue-700 hover:underline" to={`/findings/${x.id}`}>{x.title}</Link>
+                    {x.origin && x.origin !== 'rule' && <span className="ml-1.5"><OriginBadge origin={x.origin} /></span>}
                     <div className="font-mono text-xs text-slate-500">F-{x.id} · {x.test_id} · {x.category.replaceAll('_', ' ')}</div>
                   </Td>
                   <Td className="text-xs" title={x.owasp_name}>{x.owasp_id}<div className="text-slate-500">{x.owasp_name}</div></Td>

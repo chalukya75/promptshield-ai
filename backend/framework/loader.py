@@ -88,8 +88,10 @@ def load_library(root: str | Path) -> LoadResult:
         result.errors.extend(errors)
         result.tests.extend(tests)
         suite_id = meta.get("id") or path.stem
+        # Approved agent-discovered attacks form their own suite, kept out of full_library.
+        source = "agent_discovered" if "agent_discovered" in path.relative_to(root).parts else "library"
         result.suites.append(SuiteDef(suite_id, meta.get("name", suite_id), meta.get("description", ""),
-                                      str(meta.get("version", "1")), "library", [t.id for t in tests]))
+                                      str(meta.get("version", "1")), source, [t.id for t in tests]))
     # Aggregate suite with every library test except the quick smoke suite.
     full_ids = [tid for s in result.suites if s.source == "library" and s.id != "smoke" for tid in s.test_ids]
     if full_ids:
@@ -187,9 +189,10 @@ def upsert_suite(db: Session, s: SuiteDef) -> None:
 def sync_library(db: Session, root: str | Path) -> LoadResult:
     """Load the on-disk library and upsert it into the database."""
     result = load_library(root)
-    owner = {tid: s.id for s in result.suites if s.source == "library" for tid in s.test_ids}
+    owner = {tid: s for s in result.suites if s.source in ("library", "agent_discovered") for tid in s.test_ids}
     for t in result.tests:
-        upsert_tests(db, [t], "library", owner.get(t.id))
+        suite = owner.get(t.id)
+        upsert_tests(db, [t], suite.source if suite else "library", suite.id if suite else None)
     for s in result.suites:
         upsert_suite(db, s)
     db.commit()

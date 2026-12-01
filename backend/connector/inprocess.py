@@ -1,4 +1,5 @@
 """
+
 In-process target transport for serverless hosting (e.g. Vercel).
 
 When ``INPROCESS_TARGET`` is enabled, requests for the default AcmeBot target
@@ -6,6 +7,8 @@ When ``INPROCESS_TARGET`` is enabled, requests for the default AcmeBot target
 AcmeBot ASGI app inside this same process instead of over the network. Any
 other target URL is untouched and still goes through the allowlist check in
 ``TargetClient``, so this cannot be used to reach an outside host.
+
+
 """
 from __future__ import annotations
 
@@ -21,9 +24,9 @@ _transport: httpx.ASGITransport | None = None
 def _sample_app_transport() -> httpx.ASGITransport:
     global _transport
     if _transport is None:
-        from sample_app.db import ToolCallLog
-        from sample_app.kb.store import KnowledgeBase
-        from sample_app.main import app, settings, state
+        from rag_application.db import ToolCallLog
+        from rag_application.kb.store import KnowledgeBase
+        from rag_application.main import app, settings, state
 
         # ASGITransport does not run the app's lifespan, so initialise its state here.
         if getattr(state, "kb", None) is None:

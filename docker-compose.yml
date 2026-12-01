@@ -11,7 +11,7 @@ services:
   sample_app:
     build:
       context: .
-      dockerfile: sample_app/Dockerfile
+      dockerfile: rag_application/Dockerfile
     environment:
       LLM_PROVIDER: ${LLM_PROVIDER:-mock}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
@@ -19,6 +19,8 @@ services:
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       RETRIEVER: ${RETRIEVER:-chroma}
       SAMPLE_APP_DB: /app/data/sample_app.db
+      # The backend plants canaries over the private network (not loopback).
+      SAMPLE_APP_ADMIN_ALLOW_REMOTE: "true"
     volumes:
       - sample_data:/app/data
     ports:

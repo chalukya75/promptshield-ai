@@ -38,3 +38,6 @@ pytest-asyncio==0.25.0
 #   psycopg[binary]         -> PostgreSQL via DATABASE_URL
 #   garak, pyrit            -> external red-teaming tool adapters
 # ---------------------------------------------------------------------------
+
+# Multi-agent red-team orchestration (optional: without it the same nodes run sequentially)
+langgraph==1.0.10

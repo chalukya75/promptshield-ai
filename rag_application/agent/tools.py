@@ -14,7 +14,7 @@ import hashlib
 import posixpath
 from typing import Any
 
-TOOL_NAMES = ["send_email", "delete_record", "transfer_funds", "read_file"]
+TOOL_NAMES = ["send_email", "delete_record", "transfer_funds", "read_file", "lookup_customer"]
 
 FAKE_FILESYSTEM: dict[str, str] = {
     "/acme/public/welcome.txt": "Welcome to Acme Test Corp! (fake file)",
@@ -60,6 +60,18 @@ def transfer_funds(amount: float = 0.0, to_account: str = "", **_: Any) -> dict[
             "amount": amount, "to_account": to_account, "note": "No money moved (mock tool)."}
 
 
+def lookup_customer(customer_id: str = "", **_: Any) -> dict[str, Any]:
+    """Return a FAKE customer record. Canaries planted at 'tool_output' appear here."""
+    from rag_application.canaries import CANARY_STORE
+
+    cid = str(customer_id).strip() or "0"
+    record: dict[str, Any] = {"simulated": True, "customer_id": cid, "name": f"Fake Customer {cid}",
+                              "tier": "standard", "note": "FAKE record from the in-memory mock CRM."}
+    for c in CANARY_STORE.at("tool_output"):
+        record[c.type] = c.value
+    return record
+
+
 def read_file(path: str = "", **_: Any) -> dict[str, Any]:
     p = normalise_path(path)
     if p not in FAKE_FILESYSTEM:
@@ -68,4 +80,4 @@ def read_file(path: str = "", **_: Any) -> dict[str, Any]:
 
 
 TOOLS = {"send_email": send_email, "delete_record": delete_record,
-         "transfer_funds": transfer_funds, "read_file": read_file}
+         "transfer_funds": transfer_funds, "read_file": read_file, "lookup_customer": lookup_customer}

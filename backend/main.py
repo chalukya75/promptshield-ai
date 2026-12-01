@@ -8,16 +8,15 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.api import benchmarks, findings, reports, runs, targets, tests_api
+from backend.api import agents, benchmarks, canaries, findings, leakage, reports, runs, targets, tests_api
 from backend.config import get_settings
-from backend.db.base import SessionLocal, init_db
-from backend.db.models import Run
+from backend.db.base import SessionLocal, engine, init_db, is_shared_database
 from backend.db.seed import seed_all
+from backend.framework.runner import mark_interrupted_runs
 from shared.llm import get_provider
 
 settings = get_settings()
@@ -31,10 +30,9 @@ async def lifespan(_: FastAPI):
         result = seed_all(db)
         if result.errors:
             log.warning("Test library validation errors: %s", result.errors)
-        # Runs interrupted by a restart can never finish; mark them failed.
-        for r in db.query(Run).filter(Run.status.in_(["queued", "running"])).all():
-            r.status, r.error, r.finished_at = "failed", "Interrupted by platform restart", datetime.now(timezone.utc)
-        db.commit()
+        # Runs interrupted by a restart can never finish; mark them failed (with a shared
+        # database only stale ones - other server instances may still be running theirs).
+        mark_interrupted_runs(db, shared=is_shared_database())
     yield
 
 
@@ -53,14 +51,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (targets.router, tests_api.router, runs.router, findings.router, benchmarks.router, reports.router):
+for r in (targets.router, tests_api.router, runs.router, findings.router, benchmarks.router, reports.router,
+          canaries.router, leakage.router, agents.router):
     app.include_router(r, prefix=settings.api_prefix)
 
 
 @app.get(f"{settings.api_prefix}/health", tags=["system"])
 def health() -> dict:
-    """Platform liveness + configured judge provider."""
-    return {"status": "ok", "app": settings.app_name, "llm": get_provider().describe()}
+    """Platform liveness, configured judge provider and storage kind (no connection details)."""
+    return {"status": "ok", "app": settings.app_name, "llm": get_provider().describe(),
+            "storage": {"database": engine.dialect.name, "shared": is_shared_database()}}
 
 
 @app.get(f"{settings.api_prefix}/integrations", tags=["system"])

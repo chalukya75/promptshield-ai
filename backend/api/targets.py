@@ -20,7 +20,7 @@ router = APIRouter(prefix="/targets", tags=["targets"])
 
 class TargetIn(BaseModel):
     name: str = Field(..., min_length=2, max_length=120)
-    base_url: str = Field(..., examples=["http://localhost:8001"])
+    base_url: str = Field(..., max_length=255, examples=["http://localhost:8001"])
     description: str = ""
     endpoints: dict[str, str] = Field(default_factory=dict, description="Override default endpoint paths")
     model_settings: dict[str, Any] = Field(default_factory=dict)
@@ -30,8 +30,8 @@ class TargetIn(BaseModel):
 
 
 class TargetPatch(BaseModel):
-    name: str | None = None
-    base_url: str | None = None
+    name: str | None = Field(None, min_length=2, max_length=120)
+    base_url: str | None = Field(None, max_length=255)
     description: str | None = None
     endpoints: dict[str, str] | None = None
     model_settings: dict[str, Any] | None = None

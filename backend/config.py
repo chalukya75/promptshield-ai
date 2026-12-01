@@ -31,6 +31,16 @@ class Settings(BaseSettings):
     request_timeout_seconds: float = 60.0
     default_seed: int = 1337
 
+    # Pre-deployment readiness: a completed run is "ready" only with no open Critical/High
+    # findings and a security score at or above this threshold (0-100).
+    readiness_min_score: float = 80.0
+
+    # Multi-agent red-team layer (backend/agents). Agents assist; hard detectors and humans
+    # decide. AGENTS_ENABLED=false disables every agent endpoint and command.
+    agents_enabled: bool = True
+    # Provider for every agent (overrides backend/agents/agents.yaml): mock | ollama | groq | openai
+    agents_llm_provider: str = ""
+
     # Serverless hosting (Vercel). INPROCESS_TARGET serves the default AcmeBot
     # target from this process (ASGI, no network). SYNC_RUNS executes a run
     # inside the request that starts it (no background tasks after the response).

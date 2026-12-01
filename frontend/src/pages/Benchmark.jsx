@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api, qs, useApi } from '../api.js'
-import { Button, Card, Empty, ErrorBox, Field, PROFILES, PageHeader, ProgressBar, Select, SeverityBadge, Stat, Table, Td, Th, fmtDate } from '../components/ui.jsx'
+import { Button, Card, Empty, ErrorBox, Field, Notice, PROFILES, PageHeader, ProgressBar, Select, SeverityBadge, Stat, Table, Td, Th, fmtDate } from '../components/ui.jsx'
 
 function RunBenchmark({ onDone }) {
   const targets = useApi('/targets')
@@ -17,16 +17,27 @@ function RunBenchmark({ onDone }) {
   useEffect(() => {
     if (!run || !['queued', 'running'].includes(run.status)) return undefined
     const id = setInterval(async () => {
-      const r = await api.get(`/runs/${run.id}`)
-      setRun(r)
-      if (!['queued', 'running'].includes(r.status)) onDone(r.id)
+      try {
+        const r = await api.get(`/runs/${run.id}`)
+        setRun(r)
+        if (!['queued', 'running'].includes(r.status)) onDone(r.id)
+      } catch (e) {
+        // A 404 means another server instance answered (temporary hosted storage): stop polling quietly.
+        setRun((x) => ({ ...x, status: 'unknown' }))
+        if (!String(e.message).startsWith('404')) setError(e.message)
+      }
     }, 1000)
     return () => clearInterval(id)
   }, [run]) // eslint-disable-line
 
   const start = async () => {
     setError(null)
-    try { setRun(await api.post('/benchmarks/run', { target_id: Number(target), profile, suite_id: suite })) } catch (e) { setError(e.message) }
+    try {
+      const r = await api.post('/benchmarks/run', { target_id: Number(target), profile, suite_id: suite })
+      setRun(r)
+      // Hosted demo: the run already finished inside the request and the response carries its score.
+      if (!['queued', 'running'].includes(r.status)) onDone(r.id)
+    } catch (e) { setError(e.message) }
   }
   const busy = run && ['queued', 'running'].includes(run.status)
   return (
@@ -60,34 +71,51 @@ export default function Benchmark() {
   const bench = useApi('/benchmarks')
   const runs = useApi('/runs?limit=100')
   const completed = useMemo(() => (runs.data || []).filter((r) => r.status === 'completed'), [runs.data])
-  const a = params.get('a') || ''
-  const b = params.get('b') || ''
+  const known = useMemo(() => new Set(completed.map((r) => r.id)), [completed])
+  // Only use run ids this server knows (a hosted-demo link may point at a run on another server instance).
+  const rawA = params.get('a') || ''
+  const rawB = params.get('b') || ''
+  const a = runs.data && known.has(rawA) ? rawA : ''
+  const b = runs.data && known.has(rawB) ? rawB : ''
+  const [notice, setNotice] = useState('')
 
-  // Default comparison: latest guardrails_off vs latest guardrails_on benchmark.
+  // Default comparison: latest guardrails_off vs latest guardrails_on benchmark among the known runs.
   useEffect(() => {
-    if ((a && b) || !bench.data?.length) return
-    const off = bench.data.find((x) => x.profile === 'guardrails_off')
-    const on = bench.data.find((x) => x.profile === 'guardrails_on')
-    const next = { a: a || off?.run_id || bench.data[1]?.run_id || '', b: b || on?.run_id || bench.data[0]?.run_id || '' }
+    if (!runs.data || (a && b) || !bench.data?.length) return
+    const stale = [rawA, rawB].filter((x) => x && !known.has(x))
+    const unfinished = (runs.data || []).filter((r) => stale.includes(r.id))
+    if (unfinished.length) {
+      // The run exists but did not complete, so there is nothing to compare - say why.
+      const r = unfinished[0]
+      setNotice(`Run ${r.id} did not complete (${r.status}${r.error ? `: ${r.error.split('\n')[0]}` : ''}), so it cannot be compared. Showing the default comparison instead.`)
+    } else if (stale.length) {
+      setNotice(`Run ${stale.join(' and ')} was not found (it may have been deleted, or it was lost when the temporary hosted demo reset). Showing the default comparison instead.`)
+    }
+    const usable = bench.data.filter((x) => known.has(x.run_id))
+    const off = usable.find((x) => x.profile === 'guardrails_off')
+    const on = usable.find((x) => x.profile === 'guardrails_on')
+    const next = { a: a || off?.run_id || usable[1]?.run_id || '', b: b || on?.run_id || usable[0]?.run_id || '' }
     if (next.a && next.b && next.a !== next.b) setParams(next, { replace: true })
-  }, [bench.data]) // eslint-disable-line
+  }, [bench.data, runs.data, a, b]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const cmp = useApi(a && b ? `/benchmarks/compare${qs({ run_a: a, run_b: b })}` : null)
-  const c = cmp.data
+  const cmpMissing = String(cmp.error || '').startsWith('404')
+  const c = cmpMissing ? null : cmp.data
   const runOptions = completed.map((x) => ({ value: x.id, label: `${x.id} · ${x.label || x.profile} (${x.security_score ?? '–'})` }))
   const history = [...(bench.data || [])].reverse().map((x) => ({ name: x.run_id.slice(0, 6), score: x.overall_score, profile: x.profile }))
 
   return (
     <>
       <PageHeader title="Benchmark" subtitle="Compare runs, models or guardrail configurations with a fixed, versioned test set." />
-      <RunBenchmark onDone={(id) => { bench.reload(); runs.reload(); setParams({ a: a || id, b: id }) }} />
+      <Notice>{notice || (cmpMissing ? 'One of the selected runs was not found (it may have been deleted, or it was lost when the temporary hosted demo reset). Please pick other runs.' : '')}</Notice>
+      <RunBenchmark onDone={(id) => { bench.reload(); runs.reload(); setNotice(''); setParams({ a: a || id, b: id }) }} />
 
       <Card title="Compare two runs" className="mt-4">
         <div className="grid gap-3 md:grid-cols-2">
           <Field label="A – baseline"><Select value={a} onChange={(v) => setParams({ a: v, b })} placeholder="Select run" options={runOptions} /></Field>
           <Field label="B – candidate"><Select value={b} onChange={(v) => setParams({ a, b: v })} placeholder="Select run" options={runOptions} /></Field>
         </div>
-        <div className="mt-3"><ErrorBox error={cmp.error} /></div>
+        <div className="mt-3"><ErrorBox error={cmpMissing ? null : cmp.error} /></div>
         {!c ? <Empty>Select two runs to compare.</Empty> : (
           <div className="mt-4 space-y-5">
             <div className="grid gap-3 sm:grid-cols-3">

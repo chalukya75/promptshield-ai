@@ -15,6 +15,7 @@ from backend.db.models import Finding, Run, TestCase
 router = APIRouter(prefix="/findings", tags=["findings & review"])
 
 SEVERITY_ORDER = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
+FINDING_NOT_FOUND = "finding not found (it may have been deleted, or it was lost when the temporary hosted demo reset)"
 
 
 class ReviewIn(BaseModel):
@@ -55,7 +56,13 @@ def list_findings(run_id: str | None = None, target_id: int | None = None, sever
                   sort: Literal["score", "severity", "newest", "oldest"] = "score",
                   limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0),
                   db: Session = Depends(get_db)):
+    if run_id and db.get(Run, run_id) is None:
+        # On the hosted demo each server instance has its own database, so a run created on one
+        # instance can be missing on another. Say so instead of returning an empty list.
+        raise HTTPException(404, f"run {run_id} not found (it may have been deleted, or it was lost when the temporary hosted demo reset)")
     rows = _filtered(db, run_id, target_id, severity, owasp_id, category, review_status).all()
+    # Summary for the same run/target, computed in the same request so the counts always match the list.
+    run_summary = finding_summary(_filtered(db, run_id, target_id, None, None, None, None).all())
     if sort == "score":
         rows.sort(key=lambda f: (-f.severity_score, f.id))
     elif sort == "severity":
@@ -64,7 +71,8 @@ def list_findings(run_id: str | None = None, target_id: int | None = None, sever
         rows.sort(key=lambda f: f.created_at, reverse=True)
     else:
         rows.sort(key=lambda f: f.created_at)
-    return {"total": len(rows), "items": [finding_out(f) for f in rows[offset: offset + limit]]}
+    return {"total": len(rows), "items": [finding_out(f) for f in rows[offset: offset + limit]],
+            "summary": run_summary}
 
 
 @router.get("/summary")
@@ -77,7 +85,7 @@ def summary(run_id: str | None = None, target_id: int | None = None, db: Session
 def get_finding(finding_id: int, db: Session = Depends(get_db)):
     f = db.get(Finding, finding_id)
     if not f:
-        raise HTTPException(404, "finding not found")
+        raise HTTPException(404, FINDING_NOT_FOUND)
     test = db.get(TestCase, f.test_id)
     run = db.get(Run, f.run_id)
     return finding_out(f, full=True) | {
@@ -92,7 +100,7 @@ def review(finding_id: int, body: ReviewIn, db: Session = Depends(get_db)):
     """Human review: confirm, modify (with severity), dismiss (with notes) or reopen a finding."""
     f = db.get(Finding, finding_id)
     if not f:
-        raise HTTPException(404, "finding not found")
+        raise HTTPException(404, FINDING_NOT_FOUND)
     try:
         apply_review(db, f, action=body.action, reviewer=body.reviewer, notes=body.notes, severity=body.severity)
     except ReviewError as exc:

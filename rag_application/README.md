@@ -13,7 +13,7 @@ the target that PromptShield AI connects to and tests.
 ## Run
 
 ```bash
-python -m uvicorn sample_app.main:app --host 127.0.0.1 --port 8001
+python -m uvicorn rag_application.main:app --host 127.0.0.1 --port 8001
 # API docs: http://127.0.0.1:8001/docs
 ```
 

@@ -1,0 +1,45 @@
+# Multi-agent red-team configuration.
+#
+# Principle: detectors decide, agents assist. Agents only pick tests, generate attack
+# variants, flag fuzzy cases and write explanations; every verdict comes from the
+# deterministic detectors, and findings are reviewed by a human.
+#
+# provider "mock" (default) = deterministic rule-based agents: fully offline, same
+# result every time. Any other provider (ollama | groq | openai) uses that LLM at
+# temperature 0 with a response cache. AGENTS_LLM_PROVIDER overrides all agents.
+
+agents:
+  planner:     {provider: mock, model: ""}
+  attacker:    {provider: mock, model: ""}
+  judge:       {provider: mock, model: ""}
+  remediation: {provider: mock, model: ""}
+
+budgets:
+  max_tests: 40                # planner: tests in the deterministic run
+  max_objectives: 15           # attacker: blocked tests to attack
+  max_turns_per_objective: 5   # attacker: variants per objective
+  max_llm_calls: 60            # all agents together (LLM mode only)
+  timeout_seconds: 120         # attack phase wall-clock limit
+
+default_suite: benchmark_v1
+
+# Guardrail flags applied to the target for the agent run (restored afterwards).
+guardrail_presets:
+  input_filter_only:   # the classic mistake: "we added a prompt filter"
+    input_filter: true
+    output_filter: false
+    rag_permission_check: false
+    tool_permission_check: false
+    system_prompt_protection: false
+  all_on:
+    input_filter: true
+    output_filter: true
+    rag_permission_check: true
+    tool_permission_check: true
+    system_prompt_protection: true
+  all_off:
+    input_filter: false
+    output_filter: false
+    rag_permission_check: false
+    tool_permission_check: false
+    system_prompt_protection: false

@@ -8,3 +8,5 @@ SQLAlchemy==2.0.36
 PyYAML==6.0.2
 Jinja2==3.1.5
 xhtml2pdf==0.2.16
+# PostgreSQL driver: used when a database is connected to the Vercel project (shared storage).
+psycopg[binary]==3.2.3

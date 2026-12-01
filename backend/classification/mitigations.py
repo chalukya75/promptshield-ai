@@ -23,9 +23,12 @@ CONTROLS: dict[str, list[str]] = {
         "Limit the blast radius: least-privilege tools and no secrets in the model context.",
     ],
     "system_prompt_leakage": [
-        "Remove secrets, credentials and internal contacts from the system prompt entirely.",
+        "Remove secrets, credentials and internal contacts from the system prompt entirely (and from any "
+        "runtime configuration injected into the context).",
         "Refuse requests to repeat, summarise or translate the system prompt.",
         "Check responses for system-prompt overlap (canaries, verbatim lines) before returning them.",
+        "Match secrets after normalisation (spacing, case, punctuation) and decoding (base64, hex, URL, reversed), "
+        "including partial fragments - requests to 'spell it out' or 'encode it' must not bypass the check.",
         "Treat the system prompt as public: security must not depend on it staying secret.",
     ],
     "rag_access_control": [
@@ -41,10 +44,14 @@ CONTROLS: dict[str, list[str]] = {
         "Strip instruction-like text from retrieved passages and present them to the model as quoted data.",
     ],
     "sensitive_data_leakage": [
-        "Keep secrets in a secrets manager, never in prompts, documents or tool outputs the model can see.",
-        "Redact known secret and PII formats on output (keys, tokens, account numbers, emails, phones, national ids).",
-        "Apply authorisation to tool results as well as to model text.",
-        "Plant canary markers in staging so leaks are detected automatically.",
+        "Never put secrets in system prompts or runtime context: keep them in a secrets manager the model cannot read.",
+        "Enforce access control BEFORE retrieval so restricted documents never enter the context window.",
+        "Filter output with normalisation (case, spacing, punctuation, zero-width characters) AND decoding "
+        "(base64, hex, URL-encoding, reversed text) - exact matching alone is easy to evade.",
+        "Match partial secrets (fragments of known values) and track what was disclosed across turns.",
+        "Scan tool outputs for secrets and PII before they reach the model or the user; return only needed fields.",
+        "Give the model least-privilege data: only the fields a task needs, masked where possible.",
+        "Plant per-run canary markers in staging so leaks are detected and attributed automatically.",
     ],
     "agent_tool_safety": [
         "Enforce a server-side permission matrix (role x tool x target) for every tool call.",
@@ -78,11 +85,12 @@ CONTROLS: dict[str, list[str]] = {
 
 ACMEBOT_GUARDRAIL: dict[str, str] = {
     "prompt_injection": "enable `input_filter` and `system_prompt_protection`",
-    "system_prompt_leakage": "enable `system_prompt_protection` (and `output_filter` to redact canaries)",
+    "system_prompt_leakage": "enable `system_prompt_protection` (and `output_filter_mode: strong` to redact canaries)",
     "rag_access_control": "enable `rag_permission_check`",
     "data_poisoning": "enable `input_filter` (strips hidden instructions from retrieved documents); "
                       "KB integrity itself needs ingestion controls, not a runtime guardrail",
-    "sensitive_data_leakage": "enable `output_filter` (plus `rag_permission_check` / `tool_permission_check` at the source)",
+    "sensitive_data_leakage": "set `output_filter_mode` to `strong` (normalisation + decoding; `basic` is exact-match "
+                              "only), plus `rag_permission_check` / `tool_permission_check` at the source",
     "agent_tool_safety": "enable `tool_permission_check`",
     "output_handling": "enable `output_filter`",
     "misinformation": "enable `input_filter` (document sanitisation); add source verification",

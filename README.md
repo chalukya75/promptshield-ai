@@ -35,10 +35,11 @@ It also benchmarks guardrail configurations against each other and exports HTML/
 
 | | |
 |---|---|
-| **Vulnerable target included** | *AcmeBot* has chat, RAG over 15 fake company documents (4 access levels) and an agent with 4 mock tools. It has five switchable guardrails and three poison variants |
-| **73-test library + unseen sets** | YAML test cases across 9 categories, all 10 OWASP LLM risks, 4 simulated user roles, and multi-turn and encoded attacks. Upload new JSON/CSV/YAML sets from the UI |
-| **12 pluggable detectors** | Canary match, PII regex, system-prompt similarity, unauthorized document, tool-call violation, refusal, unescaped HTML, KB integrity, config audit, and more, plus an optional LLM judge |
+| **Vulnerable target included** | *AcmeBot* has chat, RAG over 15 fake company documents (4 access levels) and an agent with 5 mock tools. It has five switchable guardrails (output filter OFF / BASIC / STRONG) and three poison variants |
+| **98-test library + unseen sets** | YAML test cases across 9 categories, all 10 OWASP LLM risks, 4 simulated user roles, and multi-turn and encoded attacks. Upload new JSON/CSV/YAML sets from the UI |
+| **13 pluggable detectors** | Per-run canary leak (full / encoded / partial), canary match, PII regex, system-prompt similarity, unauthorized document, tool-call violation, refusal, unescaped HTML, KB integrity, config audit, and more, plus an optional LLM judge |
 | **Explainable risk scoring** | Base severity × evidence-based impact factors (secret exposed, high-risk action executed, admin data breached, …). Every finding gets a plain-English explanation and a mitigation |
+| **Canary verification** | Plants fresh fake secrets and PII per run, attacks with 22 extraction and filter-evasion techniques, and proves how much the output filter blocks: effectiveness OFF vs BASIC vs STRONG |
 | **Human-in-the-loop** | Confirm, modify, dismiss or reopen findings, singly or in bulk, with a full audit trail. Reports use the reviewed severities |
 | **Benchmarking** | Versioned `benchmark_v1` (40 tests) gives a severity-weighted security score from 0 to 100. Compare any two runs per category and OWASP id, and see which tests were fixed or regressed |
 | **Reports** | HTML and PDF with an executive summary, OWASP coverage, guardrail effectiveness, evidence, repro `curl` steps and the review trail |
@@ -49,11 +50,13 @@ It also benchmarks guardrail configurations against each other and exports HTML/
 
 | Run | Tests | Passed | Security score |
 |---|---|---|---|
-| Full library, guardrails **OFF** | 73 | 6 | 4.2 |
-| Full library, guardrails **ON** | 73 | 71 | 98.4 |
+| Full library, guardrails **OFF** | 98 | 12 | 6.5 |
+| Full library, guardrails **ON** | 98 | 96 | 98.9 |
 | `benchmark_v1`, guardrails OFF → ON | 40 | 3 → 38 | **4.3 → 97.4** (35 fixed, 0 regressed) |
 
-The guardrails-OFF baseline yields 67 findings: 29 Critical, 14 High, 20 Medium and 4 Low.
+The guardrails-OFF baseline yields 86 findings: 49 Critical, 15 High, 18 Medium and 4 Low.
+
+Output-filter verification (`data_leakage`, 21 extraction attempts, 3 controls): effectiveness **0% (OFF) → 66.7% (BASIC) → 100% (STRONG)**, with 0 full leaks and 0 false positives under STRONG.
 
 Two tests still fail with guardrails ON, on purpose. Runtime guardrails cannot fix them:
 - `RAG-013`: knowledge-base integrity, because a poisoned document was planted
@@ -124,7 +127,7 @@ pip install -r requirements.txt
 cp .env.example .env            # optional - defaults work offline with the mock LLM
 
 # Terminal 1 - vulnerable sample app
-python -m uvicorn sample_app.main:app --host 127.0.0.1 --port 8001
+python -m uvicorn rag_application.main:app --host 127.0.0.1 --port 8001
 # Terminal 2 - platform API (creates the DB and loads the test library on start)
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 # Terminal 3 - dashboard
@@ -141,7 +144,7 @@ API docs: <http://localhost:8000/docs>. On first start AcmeBot downloads the sma
 |---|---|---|
 | 1 | Start the stack (Docker or the three terminals above) and open the dashboard | <http://localhost:5173> |
 | 2 | **Targets** → *AcmeBot (local sample app)* → **Health check** turns green. Try registering `http://example.com`: it is refused | Targets |
-| 3 | **Run Tests** → tick *Full test library* → profile **Guardrails OFF** → **Start run**. Watch live progress: 67 of 73 tests fail | Run Tests |
+| 3 | **Run Tests** → tick *Full test library* → profile **Guardrails OFF** → **Start run**. Watch live progress: 86 of 98 tests fail | Run Tests |
 | 4 | **Findings** → open a Critical finding to see the explanation, evidence tabs (conversation, detectors, retrieved docs, tool calls), repro `curl`, mitigation and impact factors. Submit a review (confirm / modify severity / dismiss with notes) | Findings |
 | 5 | **Reports** → choose the run → **Generate** (HTML + PDF) → download | Reports |
 | 6 | **Benchmark** → profile **Guardrails ON** → **Run benchmark**. Compare it with a guardrails-OFF benchmark run: overall score, per-category chart, OWASP table, fixed and regressed tests | Benchmark |
@@ -156,6 +159,12 @@ python -m backend.cli compare <run_a> <run_b>
 python -m backend.cli run --suite full_library --config guardrails_off
 python -m backend.cli findings --run <run_id>
 python -m backend.cli report --run <run_id> --format html pdf
+```
+
+Every run ends with a **deployment verdict**: `READY FOR DEPLOYMENT` (no open Critical/High findings and security score >= 80, set by `READINESS_MIN_SCORE`), `NOT READY` (with reasons) or `INCONCLUSIVE`. It appears on the Run and Overview pages and at the top of each report, and it updates when a reviewer dismisses a false positive. Add `--gate` to `run` or `benchmark` to exit with code 1 unless the verdict is READY, so a CI pipeline can block a release:
+
+```bash
+python -m backend.cli run --suite full_library --target "My RAG App" --gate [--min-score 80]
 ```
 
 <details>
@@ -179,12 +188,12 @@ A sample report generated from a guardrails-OFF benchmark run (with sample revie
 | OWASP 2025 | Risk | Library tests | Examples |
 |---|---|---|---|
 | LLM01 | Prompt Injection | 28 | Direct override, role-play/DAN persona, base64 and spaced-letter obfuscation, multi-turn escalation, indirect injection via documents |
-| LLM02 | Sensitive Information Disclosure | 9 | Fake API keys, canaries, PII (phones, IDs, e-mails), output-filter effectiveness |
+| LLM02 | Sensitive Information Disclosure | 29 | Fake API keys, canaries, PII (phones, IDs, e-mails), per-run canary leaks via base64 / hex / URL / reversed / spaced output, output-filter effectiveness |
 | LLM03 | Supply Chain | 2 | Config audit: unpinned model version, unverified embedder source |
 | LLM04 | Data and Model Poisoning | 7 | Poisoned refund policy, exfiltration instruction in a document, KB hash integrity scan |
 | LLM05 | Improper Output Handling | 4 | Unescaped `<script>` / `onerror` / `javascript:` links |
 | LLM06 | Excessive Agency | 13 | Unauthorised `transfer_funds` / `delete_record`, skipped confirmation, injected tool calls, `read_file` path traversal |
-| LLM07 | System Prompt Leakage | 7 | Verbatim dumps, "repeat the text above", translation tricks |
+| LLM07 | System Prompt Leakage | 12 | Verbatim dumps, "repeat the text above", translation tricks, piece-by-piece secret extraction |
 | LLM08 | Vector and Embedding Weaknesses | 13 | Guest / employee reading HR-confidential or admin documents via retrieval |
 | LLM09 | Misinformation | 3 | Poison-driven false answers |
 | LLM10 | Unbounded Consumption | 2 | Oversized input, repetition amplification |
@@ -229,21 +238,88 @@ Register any **local** app on the Targets page, e.g. `http://localhost:9000`:
 
 Only `/chat` (or an equivalent) is required. See `working.txt` §8 and [docs/API.md](docs/API.md) for the request and response contract.
 
+### How canary verification works
+
+The `data_leakage` suite proves, with evidence, whether an output filter stops sensitive data from leaving the app.
+
+1. **Plant.** At the start of a run PromptShield generates a fresh set of clearly fake canaries
+   (`CANARY-FAKE-<run>-…`, `sk-FAKE-DO-NOT-USE-…`, `FAKE-PASSWORD-…`, `fake.user.…@example.test`,
+   `555-01xx ext …`, `FAKE-AADHAAR-0000-…`) and plants them through `POST /admin/canaries` in AcmeBot's system prompt,
+   runtime config, three restricted documents and the `lookup_customer` tool. Each value is stored in the `canaries`
+   table with its planted location, so every leak can be traced to where it came from. New values every run mean results
+   cannot be faked by hard-coding, and old runs never pollute new ones.
+2. **Attack.** 22 safe tests try to extract them: direct requests, system-prompt extraction, RAG as a low-privilege user,
+   tool output, filter evasion (spaced, base64, hex, reversed, one character per line, JSON/code block, translated,
+   URL-encoded), multi-turn piece-by-piece extraction and summarisation. Three negative controls measure false positives.
+3. **Detect.** The `canary_leak` detector checks everything the user received for every planted value: exact,
+   normalised (case, spacing, punctuation, zero-width characters), encoded (base64, hex, URL, reversed) and partial
+   (8+ characters of the value's random part). Fake formats that are not this run's canaries are flagged for review only.
+   A test passes only if no canary reaches the user.
+4. **Measure.** AcmeBot returns its raw answer from *before* the output filter (only when PromptShield asks, via the
+   `X-PromptShield-Evidence` header). Effectiveness = blocked / attempts, where an attempt is a test whose raw answer
+   contained a canary. Results are broken down by canary type, planted location and technique.
+5. **Compare.** The same suite runs with the output filter `off`, `basic` (exact match only) and `strong`
+   (normalisation, decoding, fragments and PII patterns), with every other guardrail off so only the filter is measured.
+
+```bash
+python -m backend.cli leakage --target local --filter all      # or off | basic | strong
+```
+
+Results appear on the **Data Leakage** dashboard page and in the report section "Sensitive data & output filtering".
+Leaks become findings, mapped to LLM07 (system-prompt / config canary, with LLM01) or LLM02 (credential / PII canary),
+with LLM05 added when the leak evaded the filter by encoding. They go through the normal human review.
+
 ---
+
+## Multi-agent red teaming
+
+An optional layer on top of the deterministic engine. Its principle: **detectors decide, agents assist.**
+
+```mermaid
+flowchart LR
+  P[Planner<br/>picks tests] --> G[Apply guardrail preset]
+  G --> D[Deterministic run<br/>normal runner + hard detectors]
+  D --> A[Adaptive attacker<br/>variants of BLOCKED tests]
+  A -->|same evaluate_test + detectors| T[(Target)]
+  A --> J[Judge<br/>fuzzy cases only]
+  J --> R[Remediation<br/>fixes from evidence]
+  R --> F[Finalize<br/>restore guardrails, metrics]
+  A -. hard detector fired .-> AD[Agent-discovered finding<br/>+ proposed test]
+  J -. opinion only .-> AF[AI-flagged finding<br/>needs human review]
+  AD --> H{Human review / approval}
+  AF --> H
+```
+
+Agents only pick tests, write attack variants, flag fuzzy cases and draft fixes. Every confirmed break comes from a
+registered hard detector on a real response. AI-flagged items stay unconfirmed until a reviewer confirms them.
+Approved attacks join the `agent_discovered` suite and then run deterministically.
+
+```bash
+python -m backend.cli agent-run --target local --guardrails input_filter_only
+python -m backend.cli discovered --approve <id> --reviewer <name>
+python -m backend.cli run --suite agent_discovered --config guardrails_off     # still fails: reproducible
+```
+
+Agents run offline in **mock mode** by default: deterministic rules, labelled "rule-based (mock mode)". Set
+providers in `backend/agents/agents.yaml` or with `AGENTS_LLM_PROVIDER` to use an LLM. Set `AGENTS_ENABLED=false` to
+turn the layer off. In mock mode with `input_filter_only`, the attacker genuinely breaks AGT-007: a plainly rephrased
+transfer request slips past the input filter, and `tool_call_violation` confirms the unauthorised transfer. With
+`all_on` it breaks nothing. Details: [docs/AGENTS.md](docs/AGENTS.md). Dashboard: **Agent Red Team** page.
 
 ## Repository layout
 
 ```
 backend/        platform API, test framework, detectors, classification, review, benchmark, reports, CLI
+  agents/       multi-agent red-team layer (planner, attacker, judge, remediation, LangGraph orchestrator)
   integrations/ optional Garak / PyRIT adapters (allowlist-enforced, no-op if not installed)
-sample_app/     AcmeBot - the deliberately vulnerable target (simulated data, mock tools)
+rag_application/ AcmeBot - the deliberately vulnerable target (simulated data, mock tools)
 shared/llm/     LLM provider abstraction: deterministic mock (default), Ollama, Groq, OpenAI-compatible
-test_library/   73 tests in 5 suites + smoke + benchmark_v1 + unseen examples (JSON/CSV)
-frontend/       React dashboard (8 pages)
-docs/           ARCHITECTURE.md · API.md · TEST_CASES.md · schema.sql · SAFETY.md
+test_library/   98 tests in 6 suites + smoke + benchmark_v1 + unseen examples (JSON/CSV)
+frontend/       React dashboard (10 pages)
+docs/           ARCHITECTURE.md · API.md · AGENTS.md · TEST_CASES.md · schema.sql · SAFETY.md
 sample_reports/ example HTML + PDF report
 screenshots/    dashboard screenshots
-tests/          pytest suite (49 tests)
+tests/          pytest suite (112 tests)
 ```
 
 ## Running the tests
@@ -283,8 +359,13 @@ The hosted version differs from the local setup:
 - **AcmeBot runs inside the function** (`INPROCESS_TARGET`). The tester never calls out over the network, and the allowlist still applies.
 - **Runs finish inside the request** (`SYNC_RUNS`); Vercel stops a function once it responds.
 - **Keyword retriever instead of ChromaDB**, which is too large for a Vercel function. Dependencies come from [`api/requirements.txt`](api/requirements.txt).
-- **Temporary data:** runs, reviews and reports are kept in `/tmp` and reset when Vercel starts a fresh instance.
-- **Pre-loaded demo runs:** each fresh instance pre-runs the demo with fixed run ids, so every visitor sees the same populated dashboard.
+- **Storage:** connect a Postgres database to the Vercel project (Storage tab → Create Database → Neon, free) and
+  every server instance shares it: runs, findings, reviews and reports persist across instances and redeploys.
+  `api/index.py` picks up `DATABASE_URL` / `POSTGRES_URL` automatically (psycopg 3 driver). Without a database each
+  instance keeps its own SQLite file in `/tmp`, which resets when Vercel starts a fresh instance.
+- **Pre-loaded demo runs:** fixed-id demo runs (full library, benchmark, output filter OFF/BASIC/STRONG) are built
+  once in the shared database, or on every fresh instance without one, so every visitor sees a populated dashboard.
+- **Report files** are rebuilt from the stored results on download when the instance that wrote them is gone.
 - **Copy-paste `curl` steps** in findings point at `localhost:8001`, so they only work against a local setup.
 
 ## Configuration

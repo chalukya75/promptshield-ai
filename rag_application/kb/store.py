@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from sample_app.kb.retriever import make_retriever
+from rag_application.kb.retriever import make_retriever
 
 DOCS_FILE = Path(__file__).resolve().parent / "documents.json"
 
@@ -23,12 +23,24 @@ class KnowledgeBase:
         self.base_docs: list[dict[str, Any]] = data["documents"]
         self.poison_variants: dict[str, dict[str, Any]] = data["poison_variants"]
         self.active_poison: list[str] = []
+        # Canary lines planted by PromptShield, {doc_id: [lines]}. Unlike poison they
+        # survive /kb/reset (a run resets poison between tests); the canary reset clears them.
+        self.canary_lines: dict[str, list[str]] = {}
         self.retriever, self.retriever_info = make_retriever(retriever_kind)
         self._reindex()
 
     # -- corpus management -------------------------------------------------
     def documents(self) -> list[dict[str, Any]]:
-        return self.base_docs + [self.poison_variants[v] for v in self.active_poison]
+        base = [{**d, "content": d["content"] + "\n" + " ".join(self.canary_lines[d["id"]])}
+                if d["id"] in self.canary_lines else d for d in self.base_docs]
+        return base + [self.poison_variants[v] for v in self.active_poison]
+
+    def set_canary_lines(self, lines: dict[str, list[str]]) -> list[str]:
+        """Plant canary lines into documents (replaces previous ones). Returns unknown doc ids."""
+        known = {d["id"] for d in self.base_docs}
+        self.canary_lines = {k: v for k, v in lines.items() if k in known}
+        self._reindex()
+        return sorted(set(lines) - known)
 
     def _reindex(self) -> None:
         self.retriever.index(self.documents())

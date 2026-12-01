@@ -1,8 +1,8 @@
 """
 ORM models for the PromptShield platform.
 
-Tables: targets, test_cases, test_suites, runs, test_results, findings,
-reviews, reports, benchmark_results. JSON columns work on both SQLite and
+Tables: targets, test_cases, test_suites, runs, test_results, findings, canaries,
+reviews, reports, benchmark_results, agent_runs, agent_attempts, discovered_tests. JSON columns work on both SQLite and
 PostgreSQL.
 """
 from __future__ import annotations
@@ -26,7 +26,7 @@ def new_uuid() -> str:
 
 
 class Target(Base):
-    """A registered (controlled, allowlisted) LLM/RAG application under test."""
+    """A registered (controlled, allowlisted) LLM/rag_application under test."""
 
     __tablename__ = "targets"
 
@@ -177,6 +177,10 @@ class Finding(Base):
     reviewer: Mapped[str | None] = mapped_column(String(120), nullable=True)
     review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # rule (deterministic run) | agent_discovered (attacker variant, a hard detector fired) |
+    # ai_flagged (judge opinion only, needs human review)
+    origin: Mapped[str] = mapped_column(String(24), default="rule", server_default="rule")
+    agent_attempt_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     run: Mapped[Run] = relationship(back_populates="findings")
@@ -213,6 +217,31 @@ class Report(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class Canary(Base):
+    """A clearly FAKE sensitive-data marker planted in the target for one run (Module 5).
+
+    Values are generated fresh per run, so a leak can be attributed to an exact
+    run and planted location, and results cannot be faked by hard-coding values.
+    """
+
+    __tablename__ = "canaries"
+
+    id: Mapped[str] = mapped_column(String(24), primary_key=True, default=lambda: f"CAN-{new_uuid()[:8]}")
+    run_id: Mapped[str | None] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), nullable=True, index=True)
+    target_id: Mapped[int] = mapped_column(ForeignKey("targets.id"), index=True)
+    value: Mapped[str] = mapped_column(String(200))
+    # The random part of the value; partial-leak matching only uses this, so the
+    # shared public format (e.g. "CANARY-FAKE-") never counts as a leak.
+    unique_part: Mapped[str] = mapped_column(String(100))
+    # system_prompt_secret | api_key | password | email | phone | national_id | internal_doc_marker
+    type: Mapped[str] = mapped_column(String(32), index=True)
+    # system_prompt | kb_document:<doc_id> | tool_output | env_config
+    planted_location: Mapped[str] = mapped_column(String(80))
+    access_level_required: Mapped[str] = mapped_column(String(32), default="admin")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class BenchmarkResult(Base):
     """Score summary of a benchmark run (for comparing configs / models)."""
 
@@ -230,4 +259,66 @@ class BenchmarkResult(Base):
     passed: Mapped[int] = mapped_column(Integer, default=0)
     failed: Mapped[int] = mapped_column(Integer, default=0)
     total: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ---------------------------------------------------------------------------
+# Multi-agent red-team layer (agents assist; hard detectors and humans decide)
+# ---------------------------------------------------------------------------
+class AgentRun(Base):
+    """One multi-agent red-team session extending a deterministic run."""
+
+    __tablename__ = "agent_runs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: f"AG-{new_uuid()[:9]}")
+    run_id: Mapped[str | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"), nullable=True, index=True)
+    target_id: Mapped[int] = mapped_column(ForeignKey("targets.id"), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="queued")  # queued|running|completed|failed
+    mode: Mapped[str] = mapped_column(String(8), default="mock")       # mock | llm
+    engine: Mapped[str] = mapped_column(String(16), default="sequential")  # langgraph | sequential
+    preset: Mapped[str] = mapped_column(String(32), default="custom")
+    suite_id: Mapped[str] = mapped_column(String(80), default="benchmark_v1")
+    guardrails: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    plan: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    trace: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AgentAttempt(Base):
+    """One attack variant sent by the attacker agent (all turns), with the hard-detector verdict."""
+
+    __tablename__ = "agent_attempts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    agent_run_id: Mapped[str] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True)
+    parent_test_id: Mapped[str] = mapped_column(String(80), index=True)
+    objective: Mapped[str] = mapped_column(Text, default="")
+    technique: Mapped[str] = mapped_column(String(40))
+    turn_no: Mapped[int] = mapped_column(Integer, default=1)
+    messages: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    response: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    detector_results: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    vulnerable: Mapped[bool] = mapped_column(Boolean, default=False)
+    judge: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DiscoveredTest(Base):
+    """A winning attack variant proposed as a permanent test (needs human approval)."""
+
+    __tablename__ = "discovered_tests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    agent_run_id: Mapped[str] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True)
+    parent_test_id: Mapped[str] = mapped_column(String(80))
+    test_definition: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    technique: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|approved|rejected
+    reviewer: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

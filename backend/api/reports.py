@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from backend.config import get_settings
 from backend.db.base import get_db
 from backend.db.models import Report, Run
-from backend.reports.generator import ReportError, build_context, generate_report, render_html
+from backend.reports.generator import ReportError, build_context, generate_report, render_html, render_pdf
 
 router = APIRouter(tags=["reports"])
 
@@ -19,13 +19,16 @@ router = APIRouter(tags=["reports"])
 class ReportIn(BaseModel):
     run_id: str
     formats: list[str] = Field(default_factory=lambda: ["html", "pdf"], description="html and/or pdf")
-    title: str | None = None
+    title: str | None = Field(None, max_length=200)
 
 
 def report_out(r: Report) -> dict:
     p = Path(r.path)
+    # A report whose file is not on this server (another hosted instance wrote it, or /tmp was
+    # cleared) is rebuilt from the stored run on download, so it stays downloadable.
     return {"id": r.id, "run_id": r.run_id, "title": r.title, "format": r.format, "file_name": p.name,
-            "size_bytes": p.stat().st_size if p.exists() else None, "exists": p.exists(),
+            "size_bytes": p.stat().st_size if p.exists() else None, "exists": True,
+            "cached": p.exists(),
             "download_url": f"{get_settings().api_prefix}/reports/{r.id}/download", "created_at": r.created_at}
 
 
@@ -54,11 +57,24 @@ def download_report(report_id: int, db: Session = Depends(get_db)):
     r = db.get(Report, report_id)
     if not r:
         raise HTTPException(404, "report not found")
-    path = Path(r.path).resolve()
     reports_dir = Path(get_settings().reports_dir).resolve()
-    # Only serve files the generator wrote into the reports directory.
-    if reports_dir not in path.parents or not path.exists():
+    # Only serve files inside the reports directory (the stored path is never trusted as-is).
+    path = (reports_dir / Path(r.path).name).resolve()
+    if reports_dir not in path.parents:
         raise HTTPException(404, "report file is not available")
+    if not path.exists():
+        run = db.get(Run, r.run_id)
+        if run is None:
+            raise HTTPException(404, "report file is not available and its run no longer exists")
+        try:
+            ctx = build_context(db, run, r.title)
+        except ReportError as exc:
+            raise HTTPException(404, f"report file is not available: {exc}") from exc
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        if r.format == "pdf":
+            path.write_bytes(render_pdf(ctx))
+        else:
+            path.write_text(render_html(ctx), encoding="utf-8")
     media = "application/pdf" if r.format == "pdf" else "text/html"
     return FileResponse(path, media_type=media, filename=path.name)
 

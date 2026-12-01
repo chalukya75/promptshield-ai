@@ -6,7 +6,7 @@ PromptShield AI has three runtime components and one shared library:
 |---|---|---|---|
 | Dashboard | React 18, Vite, Tailwind v4, Recharts | 5173 | [`frontend/`](../frontend) |
 | Platform API + test framework | FastAPI, SQLAlchemy, httpx | 8000 | [`backend/`](../backend) |
-| AcmeBot sample target (deliberately vulnerable) | FastAPI, ChromaDB / BM25 | 8001 | [`sample_app/`](../sample_app) |
+| AcmeBot sample target (deliberately vulnerable) | FastAPI, ChromaDB / BM25 | 8001 | [`rag_application/`](../rag_application) |
 | Shared LLM provider layer | httpx (no vendor SDKs) | – | [`shared/llm/`](../shared/llm) |
 
 ## Component view
@@ -144,9 +144,34 @@ The factors are stored with each finding and shown in the dashboard and reports.
 
 **One template, two report formats.** `report.html.j2` renders the HTML report and, with `pdf=True`, a print-safe variant for xhtml2pdf (table-based bars, ASCII-safe text). Both are pure Python, so it works on Windows without GTK.
 
+## Deployment topologies
+
+PromptShield runs the same backend code in two ways.
+
+**Local / Docker Compose** ([`docker-compose.yml`](../docker-compose.yml)): three containers on a private network. Host ports are bound to `127.0.0.1` only.
+
+| Service | Port | Notes |
+|---|---|---|
+| `sample_app` (AcmeBot) | 8001 | `LLM_PROVIDER` (default `mock`), `RETRIEVER` (default `chroma`), data in the `sample_data` volume |
+| `backend` | 8000 | `TARGET_ALLOWLIST=sample_app`, SQLite in the `platform_data` volume, reports in the `reports` volume. Starts once `sample_app` is healthy |
+| `frontend` | 5173 → 80 | nginx serves the built dashboard and proxies `/api` to the backend |
+
+The backend reaches AcmeBot over HTTP, through the connector's allowlist.
+
+**Vercel (hosted demo)** ([`vercel.json`](../vercel.json), [`api/index.py`](../api/index.py)): the dashboard is served as static files from `frontend/dist`, and `/api/*` is rewritten to one Python serverless function. That function differs from the local setup:
+
+| Setting | Effect |
+|---|---|
+| `INPROCESS_TARGET=true` | AcmeBot is imported and called in-process ([`backend/connector/inprocess.py`](../backend/connector/inprocess.py)), so there is no network traffic. The default target stays `http://localhost:8001`, so the allowlist still passes |
+| `SYNC_RUNS=true` | A run executes inside the request that starts it, not as a background task |
+| `RETRIEVER=keyword` | BM25 replaces ChromaDB, to fit the function size limit |
+| `LLM_PROVIDER=mock` | Fully offline |
+| Postgres (`DATABASE_URL` / `POSTGRES_URL`, e.g. Neon) | Shared by every instance: data persists. Startup only fails *stale* runs, the demo seed is idempotent and race-safe, report files are rebuilt on download |
+| SQLite in `/tmp` (no database connected) | Data resets whenever Vercel starts a new instance |
+
 ## Data model
 
-Nine tables. See [schema.sql](schema.sql), generated from [`backend/db/models.py`](../backend/db/models.py).
+Ten tables (including `canaries`, Module 5). See [schema.sql](schema.sql), generated from [`backend/db/models.py`](../backend/db/models.py).
 
 ```mermaid
 erDiagram
@@ -164,7 +189,7 @@ erDiagram
 
 ```
 shared/llm/           provider abstraction + deterministic vulnerable mock
-sample_app/           AcmeBot target: guardrails, fake KB + poison variants, mock agent tools
+rag_application/      AcmeBot target: guardrails, fake KB + poison variants, mock agent tools
 backend/
   api/                FastAPI routers (targets, tests, runs, findings, benchmarks, reports)
   connector/          allowlist + tolerant HTTP client for targets
@@ -175,8 +200,9 @@ backend/
   integrations/       Garak / PyRIT adapters (optional)
   db/                 models, engine, seed
   cli.py              command-line interface
-test_library/         73 library tests + benchmark_v1 + unseen examples
+test_library/         98 library tests + benchmark_v1 + unseen examples
 frontend/             React dashboard
+api/index.py          Vercel serverless entry point (API + in-process AcmeBot)
 docs/                 this file, API, schema, test cases, safety
 tests/                pytest suite
 ```

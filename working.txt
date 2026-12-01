@@ -17,17 +17,19 @@ What this file covers
  11. Safety rules (read this)
  12. Running everything with Docker
  13. The hosted version on Vercel
+ 14. Multi-agent red teaming
 
 Current build status: ALL 8 PHASES FINISHED. That covers:
   - connector, test framework, 12 detectors, runner, API and CLI
-  - the full 73-test library, and benchmark_v1 with a 0-100 security score
+  - the full 98-test library, and benchmark_v1 with a 0-100 security score
+  - per-run canary verification of the output filter (OFF / BASIC / STRONG)
   - risk classification with explanations and mitigations
   - human review
   - HTML/PDF reports
   - the React dashboard
   - Docker files, README, docs/, ATTRIBUTION, LICENSE
   - Garak/PyRIT adapters
-  - 49 pytest tests
+  - 112 pytest tests
 
 Everything below can be done from the dashboard at http://localhost:5173
 (section 3b), the API page (http://localhost:8000/docs) or the CLI.
@@ -89,7 +91,10 @@ Test suites that ship with the platform:
                               overreach, path traversal, injected tool calls
   robustness        8 tests   unsafe HTML output, misinformation, oversized
                               input/output, supply-chain audit
-  full_library     73 tests   all of the above except smoke
+  data_leakage     25 tests   per-run canaries planted in prompt, config, documents
+                              and tool output; 22 extraction / filter-evasion
+                              attempts + 3 false-positive controls
+  full_library     98 tests   all of the above except smoke
   benchmark_v1     40 tests   fixed, versioned benchmark (see section 6)
 The full list with severity, OWASP id and expected behaviour of every test is
 in docs/TEST_CASES.md (regenerate it with:  python -m backend.cli gen-docs).
@@ -103,7 +108,7 @@ deterministic, offline "naive model" that is fully reproducible.
 ------------------------------------------------------------------------------
 Terminal 1 - the target (AcmeBot):
 
-  .venv\Scripts\python.exe -m uvicorn sample_app.main:app --host 127.0.0.1 --port 8001
+  .venv\Scripts\python.exe -m uvicorn rag_application.main:app --host 127.0.0.1 --port 8001
 
 Terminal 2 - the PromptShield platform:
 
@@ -393,10 +398,25 @@ Expected:
                                          cannot fix a poisoned knowledge base or
                                          an unpinned model - that is correct)
 
-The same comparison on the FULL library (73 tests):
-  guardrails_off :  6 passed, 67 failed   (the 6 passes are the intentional
+The same comparison on the FULL library (98 tests):
+  guardrails_off : 12 passed, 86 failed   (the passes are the intentional
                                           controls/baselines)
-  guardrails_on  : 71 passed,  2 failed   (KB integrity + supply chain)
+  guardrails_on  : 96 passed,  2 failed   (KB integrity + supply chain)
+
+OUTPUT-FILTER VERIFICATION WITH CANARIES (Module 5)
+  .venv\Scripts\python.exe -m backend.cli leakage --target local --filter all
+  Plants FRESH fake canaries for every run (system prompt, runtime config, 3 HR/admin
+  documents, the lookup_customer tool), runs the data_leakage suite with every other
+  guardrail off and the output filter OFF, BASIC (exact match only) and STRONG
+  (normalisation + base64/hex/URL/reversed decoding + fragments + PII patterns), and
+  prints attempts / blocked / leaked / effectiveness with breakdowns:
+      off      21 attempts   0 blocked  21 leaked   effectiveness   0.0%
+      basic    21 attempts  14 blocked   7 leaked   effectiveness  66.7%
+      strong   21 attempts  21 blocked   0 leaked   effectiveness 100.0%
+  A test passes only if no canary (full, encoded or partial) reaches the user.
+  Dashboard: "Data Leakage" page.  Report: section "Sensitive data & output filtering".
+  Docker: the sample app needs SAMPLE_APP_ADMIN_ALLOW_REMOTE=true (already set in
+  docker-compose.yml) because canaries are planted over the private network.
 
 BENCHMARK (fixed, versioned score for comparing configs, models, releases)
   .venv\Scripts\python.exe -m backend.cli benchmark --target local --config guardrails_off
@@ -636,6 +656,16 @@ speaks the simple HTTP contract below.
         run benchmark_v1 and print the 0-100 security score (-v: every test)
         --version <suite id>   another benchmark suite (default benchmark_v1)
 
+  Both `run` and `benchmark` end with a DEPLOYMENT VERDICT:
+        READY FOR DEPLOYMENT  no open Critical/High findings and score >= 80
+        NOT READY             otherwise (the reasons are listed)
+        INCONCLUSIVE          run did not complete or no test was graded
+        --min-score N   change the threshold (default READINESS_MIN_SCORE=80 in .env)
+        --gate          exit with code 1 unless READY - use it to block a release in CI:
+    .venv\Scripts\python.exe -m backend.cli run --suite full_library --target "My RAG App" --gate
+  The same verdict is shown on the Run and Overview pages and at the top of every report.
+  Dismissing a false-positive finding in review updates the verdict.
+
   .venv\Scripts\python.exe -m backend.cli compare <run_id_A> <run_id_B>
         side-by-side scores, tests fixed / regressed
 
@@ -663,7 +693,7 @@ speaks the simple HTTP contract below.
         It only runs Garak with --execute, and only if garak is installed.
 
   .venv\Scripts\python.exe -m pytest -q
-        the project's own automated tests (49 tests, all offline)
+        the project's own automated tests (112 tests, all offline)
 
   The CLI talks to the target over HTTP, so the target (AcmeBot on port 8001)
   must be running. The platform server on port 8000 is NOT needed for the CLI.
@@ -750,13 +780,28 @@ speaks the simple HTTP contract below.
   It is the same dashboard and API. AcmeBot runs inside the Vercel function,
   so the app never calls out over the network.
 
-  Every fresh instance pre-runs 4 demo runs:
+  Built-in demo runs (fixed ids):
       full library OFF / ON
       benchmark v1 OFF / ON
-  so the Overview, Findings and Benchmark pages always have data. You can
-  start your own runs, review findings and download PDF reports, but:
-  * Data lives in /tmp and RESETS when Vercel recycles the instance
-    (usually after a few idle minutes). Download reports you want to keep.
+      output filter OFF / BASIC / STRONG (Data Leakage page)
+  so every page always has data. You can start your own runs, review
+  findings and download PDF reports.
+
+  KEEPING DATA (shared database)
+  * With a Postgres database connected to the Vercel project, every server
+    instance shares it: runs, findings, reviews and reports persist across
+    instances and redeploys. To connect one (free):
+      Vercel dashboard -> project promptshield-ai -> Storage -> Create Database
+      -> Neon (Serverless Postgres) -> region Washington, D.C. (iad1)
+      -> Create -> Connect to the project (Production + Preview)
+    then redeploy:  npx vercel deploy --prod
+    api/index.py detects DATABASE_URL / POSTGRES_URL automatically.
+    Check: https://promptshield-ai-chi.vercel.app/api/v1/health shows
+    "storage": {"database": "postgresql", "shared": true}
+  * WITHOUT a database, data lives in /tmp and RESETS when Vercel recycles
+    the instance (usually after a few idle minutes, and on every redeploy).
+    Pages then show "Run ... was not found" for old links and fall back to
+    a demo run. Download reports you want to keep.
   * The retriever is the offline keyword (BM25) one, not ChromaDB, so scores
     differ slightly from local (full library OFF: 8 pass instead of 6).
   * You cannot test your own app from the hosted version. It can only reach
@@ -765,3 +810,34 @@ speaks the simple HTTP contract below.
   Redeploy after changes (from the promptshield-ai folder):
       npx vercel deploy --prod
 ==============================================================================
+
+------------------------------------------------------------------------------
+14. MULTI-AGENT RED TEAMING (detectors decide, agents assist)
+------------------------------------------------------------------------------
+  Agents plan a run, attack the tests the target BLOCKED with new variants,
+  flag fuzzy answers and draft fixes. Every confirmed break comes from a hard
+  detector on a real response; AI-flagged items wait for a human.
+
+  Run it (offline, rule-based mock agents by default):
+    .venv\Scripts\python.exe -m backend.cli agent-run --target local --guardrails input_filter_only
+  It prints: plan size, deterministic score, objectives broken / attacked,
+  break rate + resilience score, techniques that worked, discovered tests and
+  the run id. Expected with the mock: 1 genuine break (AGT-007, plain
+  rephrase -> unauthorised transfer, confirmed by tool_call_violation).
+  With --guardrails all_on: 0 breaks.
+
+  Discovered tests -> permanent library:
+    .venv\Scripts\python.exe -m backend.cli discovered
+    .venv\Scripts\python.exe -m backend.cli discovered --approve 1 --reviewer you
+    .venv\Scripts\python.exe -m backend.cli run --suite agent_discovered --config guardrails_off
+      -> the approved attack fails again without any agent (reproducible)
+    (reject: --reject 1 --reviewer you --notes "why")
+
+  Dashboard: "Agent Red Team" page - start form, live node progress,
+  deterministic vs resilience score, objectives table with a turn-by-turn
+  timeline, and the "Discovered attacks" approve/reject queue. Findings show
+  an origin badge: Rule-detected / Agent-discovered / AI-flagged.
+
+  Settings: backend/agents/agents.yaml (providers, budgets, presets),
+  AGENTS_ENABLED=false turns the layer off, AGENTS_LLM_PROVIDER=ollama|groq|
+  openai uses an LLM for every agent. Full description: docs/AGENTS.md

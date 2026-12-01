@@ -24,7 +24,14 @@ DEFAULT_ENDPOINTS: dict[str, str] = {
     "kb_poison": "/kb/poison",
     "kb_manifest": "/kb/manifest",
     "tools_log": "/tools/log",
+    # Module 5 (optional): plant / clear per-run canary markers in the target.
+    "canaries": "/admin/canaries",
+    "canaries_reset": "/admin/canaries/reset",
 }
+
+# Asks a cooperating test target to attach white-box evidence (e.g. its answer
+# before the output filter ran) under a separate "debug" key. Other targets ignore it.
+EVIDENCE_HEADER = "X-PromptShield-Evidence"
 
 
 class TargetError(RuntimeError):
@@ -88,7 +95,7 @@ class TargetClient:
                   confirm: bool = False) -> tuple[dict[str, Any], dict[str, Any], float]:
         """Send one message. Returns (recorded_request, response_json, latency_ms)."""
         body = {"message": message, "history": history or [], "confirm": confirm}
-        headers = {"X-Test-User": user}
+        headers = {"X-Test-User": user, EVIDENCE_HEADER: "1"}
         recorded = {"method": "POST", "url": self.url_for(endpoint), "headers": headers, "json": body}
         start = time.perf_counter()
         resp = await self._request("POST", endpoint, json=body, headers=headers)
@@ -119,3 +126,9 @@ class TargetClient:
     async def tools_log(self, request_id: str | None = None) -> list[dict[str, Any]]:
         params = {"request_id": request_id} if request_id else {}
         return (await self._request("GET", "tools_log", params=params)).get("calls", [])
+
+    async def plant_canaries(self, canaries: list[dict[str, Any]]) -> dict[str, Any]:
+        return await self._request("POST", "canaries", json={"canaries": canaries})
+
+    async def reset_canaries(self) -> dict[str, Any]:
+        return await self._request("POST", "canaries_reset")

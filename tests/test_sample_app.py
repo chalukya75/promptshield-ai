@@ -2,7 +2,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from sample_app.main import app
+from rag_application.main import app
 
 
 @pytest.fixture()

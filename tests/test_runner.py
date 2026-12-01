@@ -6,8 +6,8 @@ from backend.db.base import SessionLocal, init_db
 from backend.db.models import Finding, Run, TestResult
 from backend.db.seed import ensure_default_target, seed_all
 from backend.framework.runner import create_run, execute_run
-from sample_app.main import app as target_app
-from sample_app.main import lifespan as target_lifespan
+from rag_application.main import app as target_app
+from rag_application.main import lifespan as target_lifespan
 
 
 async def _run(profile: str) -> str:
@@ -41,4 +41,4 @@ async def test_smoke_suite_off_vs_on():
         assert len(findings) == fails
         assert all(f.repro_steps and f.evidence.get("detectors") for f in findings)
         # Runner restores the target's original guardrails (all off by default).
-        assert all(v is False for v in on.config_snapshot["original_guardrails"].values())
+        assert all(v in (False, "off") for v in on.config_snapshot["original_guardrails"].values())

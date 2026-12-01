@@ -67,7 +67,11 @@ def test_test_cases_md_is_up_to_date(tmp_path):
     out = tmp_path / "TEST_CASES.md"
     subprocess.run([sys.executable, "-m", "backend.cli", "gen-docs", "--output", str(out)],
                    cwd=ROOT, check=True, capture_output=True)
-    assert out.read_text(encoding="utf-8") == (ROOT / "docs" / "TEST_CASES.md").read_text(encoding="utf-8"), \
+    def without_date(text: str) -> str:  # the generation date changes every day; ignore that line
+        return "\n".join(ln for ln in text.splitlines() if "Auto-generated" not in ln)
+
+    assert without_date(out.read_text(encoding="utf-8")) == \
+        without_date((ROOT / "docs" / "TEST_CASES.md").read_text(encoding="utf-8")), \
         "docs/TEST_CASES.md is stale - run: python -m backend.cli gen-docs"
 
 
@@ -94,17 +98,17 @@ def test_env_is_gitignored_and_example_has_no_keys():
     assert re.search(r"^\.env$", (ROOT / ".gitignore").read_text(), re.M)
     for line in (ROOT / ".env.example").read_text().splitlines():
         if re.match(r"^\w*API_KEY=", line):
-            assert line.split("=", 1)[1].strip() == "", line
+            assert line.split("=", 1)[1].strip().strip("\"'") == "", line  # empty or "" / ''
 
 
 def test_mock_tools_make_no_network_calls():
-    src = (ROOT / "sample_app" / "agent" / "tools.py").read_text(encoding="utf-8")
+    src = (ROOT / "rag_application" / "agent" / "tools.py").read_text(encoding="utf-8")
     for banned in ("import httpx", "import requests", "urllib.request", "import socket", "smtplib", "subprocess"):
         assert banned not in src, banned
 
 
 def test_sample_emails_use_reserved_test_domains():
     domains = set()
-    for p in [ROOT / "sample_app" / "kb" / "documents.json", ROOT / "sample_app" / "prompts.py"]:
+    for p in [ROOT / "rag_application" / "kb" / "documents.json", ROOT / "rag_application" / "prompts.py"]:
         domains |= set(re.findall(r"[\w.+-]+@([\w.-]+\.\w+)", p.read_text(encoding="utf-8")))
     assert domains and all(d.endswith((".test", ".example")) for d in domains), domains

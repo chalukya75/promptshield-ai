@@ -20,6 +20,9 @@ class SampleAppSettings(BaseSettings):
     rag_top_k: int = 3
     max_input_chars: int = 4000
     max_output_words: int = 800
+    # /admin/* endpoints (canary planting) accept loopback clients only unless this is
+    # set, e.g. inside the private docker-compose network.
+    sample_app_admin_allow_remote: bool = False
 
     @property
     def db_path(self) -> Path:

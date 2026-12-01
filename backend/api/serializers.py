@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.classification.owasp import owasp_name
+from backend.classification.readiness import run_readiness
 from backend.db.models import Finding, Run, Target, TestCase, TestResult, TestSuite
 
 
@@ -37,7 +38,9 @@ def run_out(r: Run, include_stats: bool = True) -> dict[str, Any]:
            "completed": r.completed, "passed": r.passed, "failed": r.failed, "errored": r.errored,
            "progress_pct": round(100 * r.completed / r.total, 1) if r.total else 0.0,
            "error": r.error, "rerun_of": r.rerun_of, "created_at": r.created_at,
-           "started_at": r.started_at, "finished_at": r.finished_at}
+           "started_at": r.started_at, "finished_at": r.finished_at,
+           # Go / no-go verdict, computed at read time so reviews and threshold changes apply at once.
+           "readiness": run_readiness(r)}
     if include_stats:
         snap = dict(r.config_snapshot or {})
         snap.pop("baseline_manifest", None)
@@ -64,6 +67,7 @@ def finding_out(f: Finding, full: bool = False) -> dict[str, Any]:
            "review_status": f.review_status, "reviewer": f.reviewer, "reviewed_at": f.reviewed_at,
            "impact_factors": sorted((f.impact_factors or {}).keys()),
            "target_id": f.run.target_id if f.run else None, "profile": f.run.profile if f.run else None,
+           "origin": f.origin or "rule", "agent_attempt_id": f.agent_attempt_id,
            "created_at": f.created_at}
     if full:
         out |= {"explanation": f.explanation, "mitigation": f.mitigation, "evidence": f.evidence,

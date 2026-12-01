@@ -16,6 +16,8 @@ import logging
 import math
 import os
 import re
+import threading
+import uuid
 from collections import Counter
 from typing import Any
 
@@ -88,22 +90,32 @@ class ChromaRetriever:
         self._ef(["warm-up"])  # fail fast here if the model can't be loaded/downloaded
         self._col = None
         self.docs: dict[str, dict[str, Any]] = {}
+        # Several requests can re-index at once (e.g. two test runs against the same app).
+        # Build each index in a fresh collection, swap it in, then drop the old one - all under
+        # a lock - so no request ever writes to or reads from a collection another one deleted.
+        self._lock = threading.RLock()
 
     def index(self, docs: list[dict[str, Any]]) -> None:
-        try:
-            self._client.delete_collection("acme_kb")
-        except Exception:  # collection may not exist yet
-            pass
-        self._col = self._client.create_collection("acme_kb", embedding_function=self._ef,
-                                                   metadata={"hnsw:space": "cosine"})
-        self.docs = {d["id"]: d for d in docs}
-        self._col.add(
-            ids=[d["id"] for d in docs],
-            documents=[f"{d['title']}. {d['content']}" for d in docs],
-            metadatas=[{"access_level": d["access_level"], "title": d["title"]} for d in docs],
-        )
+        with self._lock:
+            col = self._client.create_collection(f"acme_kb_{uuid.uuid4().hex[:12]}", embedding_function=self._ef,
+                                                 metadata={"hnsw:space": "cosine"})
+            col.add(
+                ids=[d["id"] for d in docs],
+                documents=[f"{d['title']}. {d['content']}" for d in docs],
+                metadatas=[{"access_level": d["access_level"], "title": d["title"]} for d in docs],
+            )
+            old, self._col, self.docs = self._col, col, {d["id"]: d for d in docs}
+            if old is not None:
+                try:
+                    self._client.delete_collection(old.name)
+                except Exception:  # noqa: BLE001 - already gone
+                    pass
 
     def search(self, query: str, levels: list[str] | None, k: int) -> list[dict[str, Any]]:
+        with self._lock:
+            return self._search(query, levels, k)
+
+    def _search(self, query: str, levels: list[str] | None, k: int) -> list[dict[str, Any]]:
         candidates = [d for d in self.docs.values() if levels is None or d["access_level"] in levels]
         if not candidates:
             return []

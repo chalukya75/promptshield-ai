@@ -1,15 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { API_BASE, api, useApi } from '../api.js'
-import { Button, Card, Empty, ErrorBox, Field, PageHeader, Select, Table, Td, Th, fmtDate, inputCls } from '../components/ui.jsx'
+import { useState } from 'react'
+import { API_BASE, api, useApi, useRunParam } from '../api.js'
+import { Button, Card, Empty, ErrorBox, Field, Notice, PageHeader, Select, Table, Td, Th, fmtDate, inputCls } from '../components/ui.jsx'
 
 export default function Reports() {
-  const [params, setParams] = useSearchParams()
   const runs = useApi('/runs?limit=100')
   const reports = useApi('/reports')
-  const completed = useMemo(() => (runs.data || []).filter((r) => r.status === 'completed'), [runs.data])
-  const runId = params.get('run') || ''
-  useEffect(() => { if (!runId && completed.length) setParams({ run: completed[0].id }, { replace: true }) }, [completed]) // eslint-disable-line
+  // Unknown run ids in the link (e.g. a hosted-demo run on another server instance) fall back to a valid run.
+  const { runId, setRunId, notice, completed } = useRunParam(runs)
   const [formats, setFormats] = useState(['html', 'pdf'])
   const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
@@ -30,10 +27,11 @@ export default function Reports() {
   return (
     <>
       <PageHeader title="Reports" subtitle="Exportable vulnerability reports with executive summary, OWASP coverage, evidence and mitigations." />
+      <Notice>{notice}</Notice>
       <Card title="Generate a report">
         <div className="grid gap-3 md:grid-cols-4">
           <Field label="Run">
-            <Select value={runId} onChange={(v) => setParams({ run: v })}
+            <Select value={runId} onChange={setRunId}
               options={completed.map((x) => ({ value: x.id, label: `${x.id} · ${x.label || x.profile}` }))} />
           </Field>
           <Field label="Title (optional)"><input className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="AI Security Assessment – …" /></Field>

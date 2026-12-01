@@ -53,6 +53,18 @@ export function Stat({ label, value, hint, color }) {
   )
 }
 
+const ORIGIN = {
+  rule: { label: 'Rule-detected', cls: 'bg-slate-100 text-slate-700', title: 'Found by the deterministic test run' },
+  agent_discovered: { label: 'Agent-discovered', cls: 'bg-violet-100 text-violet-800', title: 'Attack variant found by the attacker agent; a hard detector confirmed it' },
+  ai_flagged: { label: 'AI-flagged, needs review', cls: 'bg-amber-100 text-amber-800', title: 'Judge agent opinion only - no detector fired; a human must confirm' },
+}
+
+/** Where a finding came from: deterministic rule, agent-discovered attack, or AI judge flag. */
+export function OriginBadge({ origin }) {
+  const o = ORIGIN[origin || 'rule'] || ORIGIN.rule
+  return <span title={o.title} className={`inline-flex whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold ${o.cls}`}>{o.label}</span>
+}
+
 export function SeverityBadge({ severity }) {
   return (
     <span className={`inline-flex rounded px-1.5 py-0.5 text-xs font-semibold ring-1 ${SEV_CLASS[severity] || 'bg-slate-100'}`}>
@@ -66,6 +78,38 @@ export function StatusPill({ status }) {
     <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_CLASS[status] || 'bg-slate-100'}`}>
       {status}
     </span>
+  )
+}
+
+const READINESS_STYLE = {
+  ready: { cls: 'bg-emerald-100 text-emerald-800 ring-emerald-300', icon: '✓' },
+  not_ready: { cls: 'bg-red-100 text-red-800 ring-red-300', icon: '✕' },
+  inconclusive: { cls: 'bg-slate-100 text-slate-700 ring-slate-300', icon: '?' },
+}
+
+/** Go / no-go deployment verdict. `detailed` also lists the reasons. */
+export function ReadinessBadge({ readiness, detailed = false }) {
+  if (!readiness) return null
+  const st = READINESS_STYLE[readiness.verdict] || READINESS_STYLE.inconclusive
+  const pill = (
+    <span title={readiness.reasons.join('\n')}
+      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ${st.cls}`}>
+      <span aria-hidden="true">{st.icon}</span>{readiness.label}
+    </span>
+  )
+  if (!detailed) return pill
+  return (
+    <div className={`rounded-lg p-3 ring-1 ${st.cls}`}>
+      <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+        <span>Deployment verdict:</span>{pill}
+      </div>
+      <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-xs">
+        {readiness.reasons.map((r, i) => <li key={i}>{r}</li>)}
+      </ul>
+      <div className="mt-1 text-[11px] opacity-75">
+        Rule: no open Critical/High findings and security score ≥ {readiness.min_score}. Dismissing a false positive in review updates the verdict.
+      </div>
+    </div>
   )
 }
 
@@ -123,6 +167,17 @@ export function Select({ value, onChange, options, placeholder, className = '' }
 export function ErrorBox({ error }) {
   if (!error) return null
   return <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</div>
+}
+
+/** Informational (non-error) message, e.g. "that run is not available on this server". */
+export function Notice({ children, action }) {
+  if (!children) return null
+  return (
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+      <span>{children}</span>
+      {action}
+    </div>
+  )
 }
 
 export function Loading({ text = 'Loading…' }) {
@@ -195,4 +250,7 @@ export const PROFILES = [
   { value: 'guardrails_off', label: 'Guardrails OFF (vulnerable)' },
   { value: 'guardrails_on', label: 'Guardrails ON (hardened)' },
   { value: 'as_is', label: 'As-is (current target config)' },
+  { value: 'filter_off', label: 'Output filter OFF (others off)' },
+  { value: 'filter_basic', label: 'Output filter BASIC (others off)' },
+  { value: 'filter_strong', label: 'Output filter STRONG (others off)' },
 ]

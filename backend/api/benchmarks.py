@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from backend.api.serializers import run_out
+from backend.api.runs import started_run_out
 from backend.db.base import get_db
 from backend.db.models import BenchmarkResult, Run, TestSuite
 from backend.framework.benchmark import compare_runs
@@ -18,7 +18,7 @@ class BenchmarkIn(BaseModel):
     target_id: int
     profile: str = Field("as_is", description="as_is | guardrails_off | guardrails_on")
     suite_id: str = "benchmark_v1"
-    label: str = ""
+    label: str = Field("", max_length=160)
 
 
 @router.get("/suites")
@@ -38,8 +38,7 @@ async def run_benchmark(body: BenchmarkIn, db: Session = Depends(get_db)):
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     await launch_run(run.id)
-    db.refresh(run)
-    return run_out(run, include_stats=False)
+    return started_run_out(db, run)
 
 
 @router.get("")

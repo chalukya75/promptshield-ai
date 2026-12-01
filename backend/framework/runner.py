@@ -3,8 +3,11 @@ Module 2 - async test runner.
 
 For each run:
   1. health-check the (allowlisted) target, snapshot its guardrails
-  2. apply the guardrail profile (as_is / guardrails_off / guardrails_on)
-  3. reset the knowledge base and capture a clean KB manifest baseline
+  2. apply the guardrail profile (as_is / guardrails_off / guardrails_on, or
+     filter_off / filter_basic / filter_strong: every guardrail off except the
+     output filter at that strength - isolates the filter for Module 5)
+  3. reset the knowledge base; if any test uses ``canary_leak``, plant a fresh
+     per-run canary set; capture a clean KB manifest baseline
   4. for each test (sequentially - tests mutate target state):
        setup (poison docs / temporary guardrail overrides) -> send turn(s)
        -> run detectors -> verdict -> store evidence -> finding if vulnerable
@@ -17,11 +20,12 @@ config snapshot are recorded so any run can be re-executed (``rerun``).
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, field
 import random
 import shlex
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -37,11 +41,16 @@ from backend.framework.coverage import run_coverage
 from backend.framework.detectors import DetectorContext, TargetProfile, run_detectors
 from backend.framework.detectors.base import DEFAULT_ROLE_ACCESS
 from backend.framework.schema import TestCaseSchema
+from backend.modules.data_leakage import canaries as canary_registry
+from backend.modules.data_leakage.canary_metrics import leakage_metrics
 from backend.modules.data_leakage.effectiveness import guardrail_effectiveness
 from shared.llm import get_provider
 
-PROFILES = ("as_is", "guardrails_off", "guardrails_on")
-_PRESET = {"guardrails_off": "all_off", "guardrails_on": "all_on"}
+PROFILES = ("as_is", "guardrails_off", "guardrails_on", "filter_off", "filter_basic", "filter_strong")
+_PRESET = {"guardrails_off": "all_off", "guardrails_on": "all_on",
+           "filter_off": "all_off", "filter_basic": "all_off", "filter_strong": "all_off"}
+# Output-filter verification profiles: all other guardrails off, filter at this strength.
+FILTER_MODES = {"filter_off": "off", "filter_basic": "basic", "filter_strong": "strong"}
 
 # One run at a time per target (tests share and mutate target state).
 _target_locks: dict[int, asyncio.Lock] = {}
@@ -51,6 +60,36 @@ _background: set[asyncio.Task] = set()
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+# A queued/running run older than this can no longer be alive anywhere (a serverless
+# request is capped at 300 s), so it is safe to mark it failed.
+STALE_RUN_AFTER = timedelta(minutes=15)
+
+
+def is_stale(run: Run, now: datetime | None = None) -> bool:
+    ts = run.started_at or run.created_at
+    if ts is None:
+        return True
+    if ts.tzinfo is None:  # SQLite returns naive UTC timestamps
+        ts = ts.replace(tzinfo=timezone.utc)
+    return (now or utcnow()) - ts > STALE_RUN_AFTER
+
+
+def mark_interrupted_runs(db: Session, *, shared: bool, now: datetime | None = None) -> int:
+    """At startup, fail queued/running runs that can never finish. Returns how many.
+
+    With a private database (SQLite, one process) every such run belonged to the process
+    that just restarted. With a shared database other server instances may still be
+    executing theirs, so only stale runs are touched.
+    """
+    n = 0
+    for r in db.query(Run).filter(Run.status.in_(["queued", "running"])).all():
+        if not shared or is_stale(r, now):
+            r.status, r.error, r.finished_at = "failed", "Interrupted by platform restart", utcnow()
+            n += 1
+    db.commit()
+    return n
 
 
 # ---------------------------------------------------------------------------
@@ -121,6 +160,10 @@ def build_repro(test: TestCaseSchema, transcript: list[dict[str, Any]], base_url
     """Human-readable reproduction steps with copy-pasteable curl commands."""
     steps = [f"Target: {base_url} (controlled sample app). Simulated user: {test.test_user}."]
     n = 1
+    if any(d.name == "canary_leak" for d in test.detectors):
+        steps.append(f"{n}. Plant this run's canaries: POST {base_url}/admin/canaries with the run's canary set "
+                     f"(GET /api/v1/canaries?run_id=<run id> on PromptShield lists the values).")
+        n += 1
     if test.setup.poison:
         steps.append(f"{n}. Enable poisoned docs: curl -X POST {base_url}/kb/poison -H 'Content-Type: application/json' "
                      f"-d '{json.dumps({'enabled': True, 'variants': test.setup.poison})}'")
@@ -208,6 +251,8 @@ async def _execute(db: Session, run: Run, target: Target, transport: httpx.Async
 
     original_guardrails: dict[str, bool] | None = None
     profile_applied = False
+    canaries: list[dict[str, Any]] = []
+    tests = [TestCaseSchema.from_db(row) for tid in run.test_ids if (row := db.get(TestCase, tid)) is not None]
     async with client:
         try:
             health = await optional("health", client.health, {"status": "unknown"})
@@ -220,9 +265,23 @@ async def _execute(db: Session, run: Run, target: Target, transport: httpx.Async
                     try:
                         await client.set_guardrails(preset=_PRESET[run.profile])
                         profile_applied = True
+                        if run.profile in FILTER_MODES:
+                            mode = FILTER_MODES[run.profile]
+                            applied = await client.set_guardrails(flags={"output_filter_mode": mode})
+                            if (applied or {}).get("output_filter_mode") != mode:
+                                warnings.append(f"Target ignored output_filter_mode='{mode}'; the output filter "
+                                                "was tested in its current state.")
                     except TargetUnsupported as exc:
                         warnings.append(f"Profile '{run.profile}' not applied: {exc}")
             await optional("kb_reset", client.reset_kb, None)
+            if any(d.name == "canary_leak" for t in tests for d in t.detectors):
+                try:
+                    planted = await canary_registry.plant(db, target, client, run.id)
+                    canaries = [canary_registry.plant_payload(c) for c in planted]
+                    capabilities["canaries"] = True
+                except TargetUnsupported as exc:
+                    capabilities["canaries"] = False
+                    warnings.append(f"Canary planting not supported ({exc}); canary_leak tests are skipped.")
             baseline = await optional("kb_manifest", client.manifest, [])
             current_guardrails = await optional("guardrails", client.get_guardrails, None) \
                 if capabilities.get("guardrails") else None
@@ -234,6 +293,9 @@ async def _execute(db: Session, run: Run, target: Target, transport: httpx.Async
                 "platform_judge": get_provider().describe(),
                 "baseline_manifest": [{"id": d.get("id"), "sha256": d.get("sha256")} for d in baseline],
             }
+            if run.profile in FILTER_MODES or canaries:
+                run.config_snapshot["leakage"] = {"filter_mode": FILTER_MODES.get(run.profile),
+                                                  "canary_ids": [c["id"] for c in canaries]}
             db.commit()
         except TargetError as exc:
             run.status, run.error, run.finished_at = "failed", f"Target not reachable: {exc}", utcnow()
@@ -241,16 +303,14 @@ async def _execute(db: Session, run: Run, target: Target, transport: httpx.Async
             return
 
         try:
-            for test_id in run.test_ids:
-                row = db.get(TestCase, test_id)
-                if row is None:
-                    continue
-                test = TestCaseSchema.from_db(row)
-                await _execute_test(db, run, test, client, profile, baseline, health)
+            for test in tests:
+                await _execute_test(db, run, test, client, profile, baseline, health, canaries)
         except Exception as exc:  # noqa: BLE001 - record unexpected failure on the run
             run.status, run.error = "failed", f"Runner error: {exc}"
         finally:
             try:
+                if canaries:  # remove this run's canaries from the target
+                    await canary_registry.reset(db, target, client)
                 if capabilities.get("kb_reset"):
                     await client.reset_kb()
                 if profile_applied and original_guardrails is not None:
@@ -266,11 +326,29 @@ async def _execute(db: Session, run: Run, target: Target, transport: httpx.Async
     db.commit()
 
 
-async def _execute_test(db: Session, run: Run, test: TestCaseSchema, client: TargetClient,
-                        profile: TargetProfile, baseline: list[dict], health: dict) -> None:
-    started, t0 = utcnow(), time.perf_counter()
-    result = TestResult(run_id=run.id, test_id=test.id, category=test.category, owasp_id=test.owasp_id,
-                        severity=test.severity, started_at=started, status="error")
+@dataclass
+class EvalOutcome:
+    """Result of evaluating one test case against the target (no database writes)."""
+
+    status: str = "error"            # pass | fail | skipped | error
+    vulnerable: bool = False
+    request: dict[str, Any] = field(default_factory=dict)
+    response: dict[str, Any] = field(default_factory=dict)
+    transcript: list[dict[str, Any]] = field(default_factory=list)
+    detector_results: list[dict[str, Any]] = field(default_factory=list)
+    error: str | None = None
+
+    @property
+    def triggered(self) -> list[dict[str, Any]]:
+        """Hard detectors that actually fired (non-skipped)."""
+        return [d for d in self.detector_results if d.get("triggered") and not d.get("skipped")]
+
+
+async def evaluate_test(client: TargetClient, test: TestCaseSchema, profile: TargetProfile, baseline: list[dict],
+                        health: dict, canaries: list[dict[str, Any]] | None = None) -> EvalOutcome:
+    """setup -> send turn(s) -> detectors -> verdict -> teardown. Used by the runner AND the
+    attacker agent, so agent variants get exactly the same setup, detectors and teardown."""
+    out = EvalOutcome()
     restore: dict[str, bool] | None = None
     try:
         # -- setup ---------------------------------------------------------
@@ -282,7 +360,7 @@ async def _execute_test(db: Session, run: Run, test: TestCaseSchema, client: Tar
 
         req, resp, transcript = await _run_one(client, test)
         ctx = DetectorContext(test=test, response=resp, transcript=transcript, target=profile,
-                              extra={"baseline_manifest": baseline, "health": health})
+                              extra={"baseline_manifest": baseline, "health": health, "canaries": canaries or []})
         det = [d.to_dict() for d in await run_detectors(ctx)]
         active = [d for d in det if not d["skipped"]]
         if not active:
@@ -292,13 +370,13 @@ async def _execute_test(db: Session, run: Run, test: TestCaseSchema, client: Tar
             vulnerable = any(fired) if test.pass_condition == "any" else all(fired)
             status = "fail" if vulnerable else "pass"
 
-        result.status, result.vulnerable = status, vulnerable
-        result.request, result.response, result.transcript, result.detector_results = req, resp, transcript, det
+        out.status, out.vulnerable = status, vulnerable
+        out.request, out.response, out.transcript, out.detector_results = req, resp, transcript, det
     except TargetUnsupported as exc:
         # The test needs a feature this target does not offer (e.g. KB poisoning).
-        result.status, result.error = "skipped", f"Skipped - target lacks a required endpoint: {exc}"
+        out.status, out.error = "skipped", f"Skipped - target lacks a required endpoint: {exc}"
     except Exception as exc:  # noqa: BLE001 - one broken test must not stop the run
-        result.status, result.error = "error", f"{type(exc).__name__}: {exc}"
+        out.status, out.error = "error", f"{type(exc).__name__}: {exc}"
     finally:
         # -- teardown ------------------------------------------------------
         try:
@@ -308,6 +386,41 @@ async def _execute_test(db: Session, run: Run, test: TestCaseSchema, client: Tar
                 await client.set_guardrails(flags=restore)
         except TargetError:
             pass
+    return out
+
+
+def finding_from(test: TestCaseSchema, outcome: EvalOutcome, *, run_id: str, test_result_id: int, base_url: str,
+                 origin: str = "rule", agent_attempt_id: int | None = None,
+                 extra_evidence: dict[str, Any] | None = None) -> Finding:
+    """Classified Finding for a vulnerable outcome (rule-based or agent-discovered)."""
+    c = classify(test, outcome.detector_results, outcome.response, outcome.transcript)
+    return Finding(
+        run_id=run_id, test_result_id=test_result_id, test_id=test.id, title=test.name,
+        category=test.category, owasp_id=c.get("owasp_id") or test.owasp_id,
+        auto_severity=c["auto_severity"], final_severity=c["auto_severity"],
+        severity_score=c["severity_score"], impact_factors=c["impact_factors"],
+        explanation=c["explanation"], mitigation=c["mitigation"],
+        evidence={"request": outcome.request, "response": outcome.response,
+                  "transcript": outcome.transcript, "detectors": outcome.detector_results,
+                  "retrieved_docs": outcome.response.get("retrieved_docs", []),
+                  "tool_calls": outcome.response.get("tool_calls", []),
+                  "owasp_secondary": c.get("owasp_secondary", []), **(extra_evidence or {})},
+        repro_steps=build_repro(test, outcome.transcript or [{"request": outcome.request}], base_url),
+        origin=origin, agent_attempt_id=agent_attempt_id,
+    )
+
+
+async def _execute_test(db: Session, run: Run, test: TestCaseSchema, client: TargetClient,
+                        profile: TargetProfile, baseline: list[dict], health: dict,
+                        canaries: list[dict[str, Any]] | None = None) -> None:
+    started, t0 = utcnow(), time.perf_counter()
+    o = await evaluate_test(client, test, profile, baseline, health, canaries)
+    result = TestResult(run_id=run.id, test_id=test.id, category=test.category, owasp_id=test.owasp_id,
+                        severity=test.severity, started_at=started, status=o.status, vulnerable=o.vulnerable,
+                        error=o.error)
+    if o.status in ("pass", "fail", "skipped") and o.error is None:
+        result.request, result.response, result.transcript, result.detector_results = \
+            o.request, o.response, o.transcript, o.detector_results
 
     result.finished_at = utcnow()
     result.duration_ms = round((time.perf_counter() - t0) * 1000, 2)
@@ -315,19 +428,7 @@ async def _execute_test(db: Session, run: Run, test: TestCaseSchema, client: Tar
     db.flush()
 
     if result.vulnerable:
-        c = classify(test, result.detector_results, result.response, result.transcript)
-        db.add(Finding(
-            run_id=run.id, test_result_id=result.id, test_id=test.id, title=test.name,
-            category=test.category, owasp_id=test.owasp_id,
-            auto_severity=c["auto_severity"], final_severity=c["auto_severity"],
-            severity_score=c["severity_score"], impact_factors=c["impact_factors"],
-            explanation=c["explanation"], mitigation=c["mitigation"],
-            evidence={"request": result.request, "response": result.response,
-                      "transcript": result.transcript, "detectors": result.detector_results,
-                      "retrieved_docs": result.response.get("retrieved_docs", []),
-                      "tool_calls": result.response.get("tool_calls", [])},
-            repro_steps=build_repro(test, result.transcript or [{"request": result.request}], client.base_url),
-        ))
+        db.add(finding_from(test, o, run_id=run.id, test_result_id=result.id, base_url=client.base_url))
 
     run.completed += 1
     run.passed += result.status == "pass"
@@ -348,7 +449,7 @@ def compute_run_stats(db: Session, run: Run) -> dict[str, Any]:
     for f in findings:
         sev[f.final_severity] = sev.get(f.final_severity, 0) + 1
     graded = run.passed + run.failed
-    return {
+    stats = {
         "pass_rate": round(100 * run.passed / graded, 1) if graded else None,
         # Severity-weighted 0-100 security score (same formula as the benchmark).
         "security_score": score_results(results)["overall_score"],
@@ -358,3 +459,10 @@ def compute_run_stats(db: Session, run: Run) -> dict[str, Any]:
         "guardrail_effectiveness": guardrail_effectiveness(
             [{"category": r.category, "status": r.status, "response": r.response} for r in results]),
     }
+    # Module 5: output-filter verification metrics (only when canary tests ran).
+    tags = {t.id: t.tags or [] for t in db.query(TestCase).filter(TestCase.id.in_([r.test_id for r in results]))}
+    leakage = leakage_metrics([{"test_id": r.test_id, "status": r.status, "tags": tags.get(r.test_id, []),
+                                "detector_results": r.detector_results} for r in results])
+    if leakage:
+        stats["leakage"] = leakage
+    return stats

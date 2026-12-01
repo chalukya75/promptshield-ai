@@ -7,12 +7,27 @@ from sqlalchemy.orm import Session
 
 from backend.api.serializers import finding_out, result_out, run_out
 from backend.classification.classifier import reclassify_run
+from backend.config import get_settings
 from backend.db.base import get_db
-from backend.db.models import BenchmarkResult, Finding, Run, TestResult
+from backend.db.models import BenchmarkResult, Canary, Finding, Run, TestResult
 from backend.framework.coverage import run_coverage
 from backend.framework.runner import PROFILES, create_run, launch_run
 
 router = APIRouter(prefix="/runs", tags=["runs"])
+
+
+def started_run_out(db: Session, run: Run) -> dict:
+    """Response for a run that was just started.
+
+    With SYNC_RUNS (hosted demo) the run has already finished inside this request, so the
+    response carries its stats and per-test results: a follow-up GET may be served by another
+    server instance that does not have this run (unless a shared database is connected).
+    """
+    db.refresh(run)
+    if not get_settings().sync_runs:
+        return run_out(run, include_stats=False)
+    results = db.query(TestResult).filter(TestResult.run_id == run.id).order_by(TestResult.id).all()
+    return run_out(run) | {"results": [result_out(r) for r in results]}
 
 
 class RunIn(BaseModel):
@@ -21,7 +36,7 @@ class RunIn(BaseModel):
     test_ids: list[str] = Field(default_factory=list)
     profile: str = Field("as_is", description=f"one of {PROFILES}")
     seed: int | None = None
-    label: str = ""
+    label: str = Field("", max_length=160)
 
 
 def _get(db: Session, run_id: str) -> Run:
@@ -40,8 +55,7 @@ async def start_run(body: RunIn, db: Session = Depends(get_db)):
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     await launch_run(run.id)
-    db.refresh(run)
-    return run_out(run, include_stats=False)
+    return started_run_out(db, run)
 
 
 @router.get("")
@@ -96,14 +110,13 @@ async def rerun(run_id: str, db: Session = Depends(get_db)):
     old = _get(db, run_id)
     try:
         run = create_run(db, target_id=old.target_id, test_ids=old.test_ids, profile=old.profile, seed=old.seed,
-                         label=f"Re-run of {old.label or old.id}", rerun_of=old.id)
+                         label=f"Re-run of {old.label or old.id}"[:160], rerun_of=old.id)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     run.suite_ids = old.suite_ids
     db.commit()
     await launch_run(run.id)
-    db.refresh(run)
-    return run_out(run, include_stats=False)
+    return started_run_out(db, run)
 
 
 @router.post("/{run_id}/reclassify")
@@ -119,5 +132,6 @@ def delete_run(run_id: str, db: Session = Depends(get_db)):
     if r.status in ("queued", "running"):
         raise HTTPException(409, "run is still in progress")
     db.query(BenchmarkResult).filter(BenchmarkResult.run_id == run_id).delete()
+    db.query(Canary).filter(Canary.run_id == run_id).delete()
     db.delete(r)  # ORM cascade removes results, findings and their reviews
     db.commit()

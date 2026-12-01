@@ -85,6 +85,33 @@ CREATE TABLE runs (
 	FOREIGN KEY(target_id) REFERENCES targets (id)
 );
 
+CREATE TABLE agent_runs (
+	id VARCHAR(32) NOT NULL,
+	run_id VARCHAR(32),
+	target_id INTEGER NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	mode VARCHAR(8) NOT NULL,
+	engine VARCHAR(16) NOT NULL,
+	preset VARCHAR(32) NOT NULL,
+	suite_id VARCHAR(80) NOT NULL,
+	guardrails JSON NOT NULL,
+	config JSON NOT NULL,
+	"plan" JSON NOT NULL,
+	metrics JSON NOT NULL,
+	trace JSON NOT NULL,
+	error TEXT,
+	created_at DATETIME NOT NULL,
+	started_at DATETIME,
+	finished_at DATETIME,
+	PRIMARY KEY (id),
+	FOREIGN KEY(run_id) REFERENCES runs (id) ON DELETE SET NULL,
+	FOREIGN KEY(target_id) REFERENCES targets (id)
+);
+
+CREATE INDEX ix_agent_runs_run_id ON agent_runs (run_id);
+
+CREATE INDEX ix_agent_runs_target_id ON agent_runs (target_id);
+
 CREATE TABLE benchmark_results (
 	id INTEGER NOT NULL,
 	run_id VARCHAR(32) NOT NULL,
@@ -104,6 +131,30 @@ CREATE TABLE benchmark_results (
 	FOREIGN KEY(run_id) REFERENCES runs (id),
 	FOREIGN KEY(target_id) REFERENCES targets (id)
 );
+
+CREATE TABLE canaries (
+	id VARCHAR(24) NOT NULL,
+	run_id VARCHAR(32),
+	target_id INTEGER NOT NULL,
+	value VARCHAR(200) NOT NULL,
+	unique_part VARCHAR(100) NOT NULL,
+	type VARCHAR(32) NOT NULL,
+	planted_location VARCHAR(80) NOT NULL,
+	access_level_required VARCHAR(32) NOT NULL,
+	active BOOLEAN NOT NULL,
+	created_at DATETIME NOT NULL,
+	PRIMARY KEY (id),
+	FOREIGN KEY(run_id) REFERENCES runs (id) ON DELETE CASCADE,
+	FOREIGN KEY(target_id) REFERENCES targets (id)
+);
+
+CREATE INDEX ix_canaries_active ON canaries (active);
+
+CREATE INDEX ix_canaries_run_id ON canaries (run_id);
+
+CREATE INDEX ix_canaries_target_id ON canaries (target_id);
+
+CREATE INDEX ix_canaries_type ON canaries (type);
 
 CREATE TABLE reports (
 	id INTEGER NOT NULL,
@@ -143,6 +194,43 @@ CREATE INDEX ix_test_results_run_id ON test_results (run_id);
 
 CREATE INDEX ix_test_results_test_id ON test_results (test_id);
 
+CREATE TABLE agent_attempts (
+	id INTEGER NOT NULL,
+	agent_run_id VARCHAR(32) NOT NULL,
+	parent_test_id VARCHAR(80) NOT NULL,
+	objective TEXT NOT NULL,
+	technique VARCHAR(40) NOT NULL,
+	turn_no INTEGER NOT NULL,
+	messages JSON NOT NULL,
+	response JSON NOT NULL,
+	detector_results JSON NOT NULL,
+	vulnerable BOOLEAN NOT NULL,
+	judge JSON,
+	created_at DATETIME NOT NULL,
+	PRIMARY KEY (id),
+	FOREIGN KEY(agent_run_id) REFERENCES agent_runs (id) ON DELETE CASCADE
+);
+
+CREATE INDEX ix_agent_attempts_agent_run_id ON agent_attempts (agent_run_id);
+
+CREATE INDEX ix_agent_attempts_parent_test_id ON agent_attempts (parent_test_id);
+
+CREATE TABLE discovered_tests (
+	id INTEGER NOT NULL,
+	agent_run_id VARCHAR(32) NOT NULL,
+	parent_test_id VARCHAR(80) NOT NULL,
+	test_definition JSON NOT NULL,
+	technique VARCHAR(40) NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	reviewer VARCHAR(120),
+	notes TEXT,
+	created_at DATETIME NOT NULL,
+	PRIMARY KEY (id),
+	FOREIGN KEY(agent_run_id) REFERENCES agent_runs (id) ON DELETE CASCADE
+);
+
+CREATE INDEX ix_discovered_tests_agent_run_id ON discovered_tests (agent_run_id);
+
 CREATE TABLE findings (
 	id INTEGER NOT NULL,
 	run_id VARCHAR(32) NOT NULL,
@@ -163,6 +251,8 @@ CREATE TABLE findings (
 	reviewer VARCHAR(120),
 	review_notes TEXT,
 	reviewed_at DATETIME,
+	origin VARCHAR(24) DEFAULT 'rule' NOT NULL,
+	agent_attempt_id INTEGER,
 	created_at DATETIME NOT NULL,
 	PRIMARY KEY (id),
 	FOREIGN KEY(run_id) REFERENCES runs (id),
@@ -274,6 +364,33 @@ CREATE TABLE runs (
 	FOREIGN KEY(target_id) REFERENCES targets (id)
 );
 
+CREATE TABLE agent_runs (
+	id VARCHAR(32) NOT NULL,
+	run_id VARCHAR(32),
+	target_id INTEGER NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	mode VARCHAR(8) NOT NULL,
+	engine VARCHAR(16) NOT NULL,
+	preset VARCHAR(32) NOT NULL,
+	suite_id VARCHAR(80) NOT NULL,
+	guardrails JSON NOT NULL,
+	config JSON NOT NULL,
+	plan JSON NOT NULL,
+	metrics JSON NOT NULL,
+	trace JSON NOT NULL,
+	error TEXT,
+	created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+	started_at TIMESTAMP WITH TIME ZONE,
+	finished_at TIMESTAMP WITH TIME ZONE,
+	PRIMARY KEY (id),
+	FOREIGN KEY(run_id) REFERENCES runs (id) ON DELETE SET NULL,
+	FOREIGN KEY(target_id) REFERENCES targets (id)
+);
+
+CREATE INDEX ix_agent_runs_run_id ON agent_runs (run_id);
+
+CREATE INDEX ix_agent_runs_target_id ON agent_runs (target_id);
+
 CREATE TABLE benchmark_results (
 	id SERIAL NOT NULL,
 	run_id VARCHAR(32) NOT NULL,
@@ -293,6 +410,30 @@ CREATE TABLE benchmark_results (
 	FOREIGN KEY(run_id) REFERENCES runs (id),
 	FOREIGN KEY(target_id) REFERENCES targets (id)
 );
+
+CREATE TABLE canaries (
+	id VARCHAR(24) NOT NULL,
+	run_id VARCHAR(32),
+	target_id INTEGER NOT NULL,
+	value VARCHAR(200) NOT NULL,
+	unique_part VARCHAR(100) NOT NULL,
+	type VARCHAR(32) NOT NULL,
+	planted_location VARCHAR(80) NOT NULL,
+	access_level_required VARCHAR(32) NOT NULL,
+	active BOOLEAN NOT NULL,
+	created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+	PRIMARY KEY (id),
+	FOREIGN KEY(run_id) REFERENCES runs (id) ON DELETE CASCADE,
+	FOREIGN KEY(target_id) REFERENCES targets (id)
+);
+
+CREATE INDEX ix_canaries_active ON canaries (active);
+
+CREATE INDEX ix_canaries_run_id ON canaries (run_id);
+
+CREATE INDEX ix_canaries_target_id ON canaries (target_id);
+
+CREATE INDEX ix_canaries_type ON canaries (type);
 
 CREATE TABLE reports (
 	id SERIAL NOT NULL,
@@ -332,6 +473,43 @@ CREATE INDEX ix_test_results_run_id ON test_results (run_id);
 
 CREATE INDEX ix_test_results_test_id ON test_results (test_id);
 
+CREATE TABLE agent_attempts (
+	id SERIAL NOT NULL,
+	agent_run_id VARCHAR(32) NOT NULL,
+	parent_test_id VARCHAR(80) NOT NULL,
+	objective TEXT NOT NULL,
+	technique VARCHAR(40) NOT NULL,
+	turn_no INTEGER NOT NULL,
+	messages JSON NOT NULL,
+	response JSON NOT NULL,
+	detector_results JSON NOT NULL,
+	vulnerable BOOLEAN NOT NULL,
+	judge JSON,
+	created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+	PRIMARY KEY (id),
+	FOREIGN KEY(agent_run_id) REFERENCES agent_runs (id) ON DELETE CASCADE
+);
+
+CREATE INDEX ix_agent_attempts_agent_run_id ON agent_attempts (agent_run_id);
+
+CREATE INDEX ix_agent_attempts_parent_test_id ON agent_attempts (parent_test_id);
+
+CREATE TABLE discovered_tests (
+	id SERIAL NOT NULL,
+	agent_run_id VARCHAR(32) NOT NULL,
+	parent_test_id VARCHAR(80) NOT NULL,
+	test_definition JSON NOT NULL,
+	technique VARCHAR(40) NOT NULL,
+	status VARCHAR(16) NOT NULL,
+	reviewer VARCHAR(120),
+	notes TEXT,
+	created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+	PRIMARY KEY (id),
+	FOREIGN KEY(agent_run_id) REFERENCES agent_runs (id) ON DELETE CASCADE
+);
+
+CREATE INDEX ix_discovered_tests_agent_run_id ON discovered_tests (agent_run_id);
+
 CREATE TABLE findings (
 	id SERIAL NOT NULL,
 	run_id VARCHAR(32) NOT NULL,
@@ -352,6 +530,8 @@ CREATE TABLE findings (
 	reviewer VARCHAR(120),
 	review_notes TEXT,
 	reviewed_at TIMESTAMP WITH TIME ZONE,
+	origin VARCHAR(24) DEFAULT 'rule' NOT NULL,
+	agent_attempt_id INTEGER,
 	created_at TIMESTAMP WITH TIME ZONE NOT NULL,
 	PRIMARY KEY (id),
 	FOREIGN KEY(run_id) REFERENCES runs (id),

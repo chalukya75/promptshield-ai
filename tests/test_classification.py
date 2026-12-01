@@ -118,3 +118,14 @@ def test_list_filters_and_bulk(finding_id):
         r = c.post("/api/v1/findings/review-bulk",
                    json={"finding_ids": [finding_id, 999999], "action": "confirm", "reviewer": "bulk"}).json()
         assert r["reviewed"] == [finding_id] and r["errors"][0]["id"] == 999999
+
+
+def test_list_includes_matching_summary_and_404_for_unknown_run(finding_id):
+    with TestClient(app) as c:
+        run_id = c.get(f"/api/v1/findings/{finding_id}").json()["run_id"]
+        # A severity filter narrows the list but not the run summary; both come from one request.
+        lst = c.get("/api/v1/findings", params={"run_id": run_id, "severity": "low"}).json()
+        separate = c.get("/api/v1/findings/summary", params={"run_id": run_id}).json()
+        assert lst["total"] == 0 and lst["summary"] == separate and lst["summary"]["total"] == 1
+        r = c.get("/api/v1/findings", params={"run_id": "no-such-run"})
+        assert r.status_code == 404 and "not found" in r.json()["detail"]
