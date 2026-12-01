@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api, qs, useApi } from '../api.js'
-import { Button, Card, Empty, ErrorBox, Field, Notice, PROFILES, PageHeader, ProgressBar, Select, SeverityBadge, Stat, Table, Td, Th, fmtDate } from '../components/ui.jsx'
+import { Button, Card, Empty, ErrorBox, Field, PROFILES, PageHeader, ProgressBar, Select, SeverityBadge, Stat, Table, Td, Th, fmtDate } from '../components/ui.jsx'
 
 function RunBenchmark({ onDone }) {
   const targets = useApi('/targets')
@@ -77,20 +77,10 @@ export default function Benchmark() {
   const rawB = params.get('b') || ''
   const a = runs.data && known.has(rawA) ? rawA : ''
   const b = runs.data && known.has(rawB) ? rawB : ''
-  const [notice, setNotice] = useState('')
 
   // Default comparison: latest guardrails_off vs latest guardrails_on benchmark among the known runs.
   useEffect(() => {
     if (!runs.data || (a && b) || !bench.data?.length) return
-    const stale = [rawA, rawB].filter((x) => x && !known.has(x))
-    const unfinished = (runs.data || []).filter((r) => stale.includes(r.id))
-    if (unfinished.length) {
-      // The run exists but did not complete, so there is nothing to compare - say why.
-      const r = unfinished[0]
-      setNotice(`Run ${r.id} did not complete (${r.status}${r.error ? `: ${r.error.split('\n')[0]}` : ''}), so it cannot be compared. Showing the default comparison instead.`)
-    } else if (stale.length) {
-      setNotice(`Run ${stale.join(' and ')} was not found (it may have been deleted, or it was lost when the temporary hosted demo reset). Showing the default comparison instead.`)
-    }
     const usable = bench.data.filter((x) => known.has(x.run_id))
     const off = usable.find((x) => x.profile === 'guardrails_off')
     const on = usable.find((x) => x.profile === 'guardrails_on')
@@ -107,8 +97,7 @@ export default function Benchmark() {
   return (
     <>
       <PageHeader title="Benchmark" subtitle="Compare runs, models or guardrail configurations with a fixed, versioned test set." />
-      <Notice>{notice || (cmpMissing ? 'One of the selected runs was not found (it may have been deleted, or it was lost when the temporary hosted demo reset). Please pick other runs.' : '')}</Notice>
-      <RunBenchmark onDone={(id) => { bench.reload(); runs.reload(); setNotice(''); setParams({ a: a || id, b: id }) }} />
+      <RunBenchmark onDone={(id) => { bench.reload(); runs.reload(); setParams({ a: a || id, b: id }) }} />
 
       <Card title="Compare two runs" className="mt-4">
         <div className="grid gap-3 md:grid-cols-2">

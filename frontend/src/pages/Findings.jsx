@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, qs, useApi, useRunParam } from '../api.js'
-import { Button, Card, Empty, ErrorBox, Loading, Notice, OriginBadge, PageHeader, SEV_COLOR, SEVERITIES, Select, SeverityBadge, StatusPill, Table, Td, Th, inputCls } from '../components/ui.jsx'
+import { Button, Card, Empty, ErrorBox, Loading, OriginBadge, PageHeader, SEV_COLOR, SEVERITIES, Select, SeverityBadge, StatusPill, Table, Td, Th, inputCls } from '../components/ui.jsx'
 
 export const REVIEWER_KEY = 'promptshield.reviewer'
 export function savedReviewer() {
@@ -15,7 +15,7 @@ export default function Findings() {
   const runs = useApi('/runs?limit=100')
   const taxonomy = useApi('/taxonomy')
   // Unknown run ids in the link (e.g. a hosted-demo run on another server instance) fall back to a valid run.
-  const { runId, setRunId, notice, recover, completed } = useRunParam(runs)
+  const { runId, setRunId, recover, completed } = useRunParam(runs)
 
   const [f, setF] = useState({ severity: '', owasp_id: '', category: '', review_status: '', sort: 'score' })
   const query = qs({ run_id: runId, ...f, limit: 500 })
@@ -48,7 +48,6 @@ export default function Findings() {
       <PageHeader title="Findings" subtitle="Automatically classified vulnerabilities. Open a finding to review it."
         actions={<Select className="w-80" value={runId} onChange={setRunId}
           options={completed.map((x) => ({ value: x.id, label: `${x.id} · ${x.label || x.profile}` }))} />} />
-      <Notice>{notice}</Notice>
 
       {s && (
         <div className="mb-4 flex flex-wrap gap-2">

@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { API_BASE, api, useApi, useRunParam } from '../api.js'
-import { Button, Card, Empty, ErrorBox, Field, Notice, PageHeader, Select, Table, Td, Th, fmtDate, inputCls } from '../components/ui.jsx'
+import { Button, Card, Empty, ErrorBox, Field, PageHeader, Select, Table, Td, Th, fmtDate, inputCls } from '../components/ui.jsx'
 
 export default function Reports() {
   const runs = useApi('/runs?limit=100')
   const reports = useApi('/reports')
   // Unknown run ids in the link (e.g. a hosted-demo run on another server instance) fall back to a valid run.
-  const { runId, setRunId, notice, completed } = useRunParam(runs)
+  const { runId, setRunId, completed } = useRunParam(runs)
   const [formats, setFormats] = useState(['html', 'pdf'])
   const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
@@ -27,7 +27,6 @@ export default function Reports() {
   return (
     <>
       <PageHeader title="Reports" subtitle="Exportable vulnerability reports with executive summary, OWASP coverage, evidence and mitigations." />
-      <Notice>{notice}</Notice>
       <Card title="Generate a report">
         <div className="grid gap-3 md:grid-cols-4">
           <Field label="Run">

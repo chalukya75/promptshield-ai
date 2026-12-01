@@ -72,14 +72,11 @@ export function useApi(path, { interval } = {}) {
 // server instance, so they are the safe fallback when a run id is unknown.
 export const isDemoRun = (id) => String(id || '').startsWith('demo-')
 
-const UNAVAILABLE = 'was not found (it may have been deleted, or it was lost when the temporary hosted demo reset).'
-
 /**
  * The run selected by the `?run=` (or `key`) URL parameter, checked against the
  * completed runs this server knows. An unknown id - typically a hosted-demo run
  * that lives on another server instance - is replaced by a stable fallback
- * (a demo run if available, else the latest run) and reported in `notice`
- * instead of causing 404 errors. `recover()` handles the rarer case where the
+ * (a demo run if available, else the latest run) instead of causing 404 errors. `recover()` handles the rarer case where the
  * run list knew the run but a data request for it still returned 404.
  */
 export function useRunParam(runs, key = 'run') {
@@ -87,7 +84,6 @@ export function useRunParam(runs, key = 'run') {
   const wanted = params.get(key) || ''
   const completed = useMemo(() => (runs.data || []).filter((r) => r.status === 'completed'), [runs.data])
   const known = completed.some((r) => r.id === wanted)
-  const [notice, setNotice] = useState('')
   const [recovered, setRecovered] = useState(false)
 
   const select = useCallback((id, replace = false) => {
@@ -102,10 +98,6 @@ export function useRunParam(runs, key = 'run') {
     if (!runs.data || known || !completed.length) return
     if (!wanted) { select(completed[0].id, true); return }
     const next = completed.find((r) => isDemoRun(r.id)) || completed[0]
-    const unfinished = (runs.data || []).find((r) => r.id === wanted)
-    setNotice(unfinished
-      ? `Run ${wanted} did not complete (${unfinished.status}${unfinished.error ? `: ${unfinished.error.split('\n')[0]}` : ''}). Showing ${next.id} instead.`
-      : `Run ${wanted} ${UNAVAILABLE} Showing ${next.id} instead.`)
     select(next.id, true)
   }, [runs.data, wanted, known]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -113,17 +105,13 @@ export function useRunParam(runs, key = 'run') {
     const next = !recovered && !isDemoRun(wanted) && completed.find((r) => isDemoRun(r.id))
     if (next) {
       setRecovered(true)
-      setNotice(`Run ${wanted} ${UNAVAILABLE} Showing ${next.id} instead.`)
       select(next.id, true)
-    } else if (wanted) {
-      setNotice(`Run ${wanted} ${UNAVAILABLE} Please pick another run.`)
     }
   }, [recovered, wanted, completed, select])
 
   return {
     runId: known ? wanted : '',
-    setRunId: (id) => { setNotice(''); select(id) },
-    notice,
+    setRunId: (id) => select(id),
     recover,
     completed,
   }
